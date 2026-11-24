@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	memfs "github.com/go-git/go-billy/v5/memfs"
-	gogit "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/go-git/go-git/v5/storage/memory"
+	memfs "github.com/go-git/go-billy/v6/memfs"
+	gogit "github.com/go-git/go-git/v6"
+	"github.com/go-git/go-git/v6/plumbing/object"
+	"github.com/go-git/go-git/v6/storage/memory"
 	"github.com/microsoft/azure-linux-dev-tools/internal/global/opctx/opctx_test"
 	"github.com/microsoft/azure-linux-dev-tools/internal/lockfile"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/externalcmd"
@@ -44,7 +44,7 @@ func testRepoWithCommits(
 ) (*gogit.Repository, []string) {
 	t.Helper()
 
-	repo, err := gogit.Init(memory.NewStorage(), memfs.New())
+	repo, err := gogit.Init(memory.NewStorage(), gogit.WithWorkTree(memfs.New()))
 	require.NoError(t, err)
 
 	return repo, commitTestRepoFiles(t, repo, commits)
@@ -68,6 +68,7 @@ func testNativeRepoWithCommits(
 
 	repo, err := gogit.PlainInit(dir, false)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, repo.Close()) })
 
 	hashes := commitTestRepoFiles(t, repo, commits)
 
@@ -105,7 +106,7 @@ func commitTestRepoFiles(t *testing.T, repo *gogit.Repository, commits []testRep
 		}
 
 		for path, content := range commit.files {
-			f, fErr := worktree.Filesystem.Create(path)
+			f, fErr := worktree.Filesystem().Create(path)
 			require.NoError(t, fErr)
 
 			_, fErr = f.Write(content)
