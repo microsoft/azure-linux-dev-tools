@@ -106,6 +106,8 @@ func registerComponentTestFlags(cmd *cobra.Command, options *tmt.Options) {
 	cmd.Flags().StringSliceVarP(
 		&options.Tests, "test", "t", nil, "Mapped TMT test name to run (may be repeated; defaults to all)",
 	)
+	cmd.Flags().StringVar((*string)(&options.TestSource), "test-source", "",
+		"TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)")
 	cmd.Flags().StringVar(
 		&options.WorkDir, "work-dir", "", "Directory for cloned metadata and TMT artifacts (default: current directory)",
 	)

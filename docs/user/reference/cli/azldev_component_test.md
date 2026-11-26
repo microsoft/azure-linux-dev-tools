@@ -83,14 +83,15 @@ azldev component test COMPONENT [flags]
 ### Options
 
 ```
-  -h, --help[=true|false]   help for test
-  -i, --image-path string   Path to the qcow2 image under test
-      --plan string         Absolute fmf plan name to run, overriding the catalog entry's 'tmt.plan'. Defaults to running every enabled plan tmt discovers in the test source. Required with '--provision virtual', since hardware export is resolved per-plan.
-      --provision string    TMT provisioner mode: 'virtual' (default) runs tests in QEMU; 'local' runs on this machine (must be Azure Linux 4) (default "virtual")
-  -r, --rpm strings         Local RPM to install before testing (required; may be repeated). Typically include the main package and -tests package.
-      --source-dir string   Run tmt straight from this local fmf tree instead of cloning the catalog 'source'. Accepts the output of either 'azldev component render' (with 'render.skip-file-filter = true') or 'azldev component prepare-sources'. Local inner-loop convenience; not used by cloud (TEE) runs.
-  -t, --test strings        Mapped TMT test name to run (may be repeated; defaults to all)
-      --work-dir string     Directory for cloned metadata and TMT artifacts (default: current directory)
+  -h, --help[=true|false]    help for test
+  -i, --image-path string    Path to the qcow2 image under test
+      --plan string          Absolute fmf plan name to run, overriding the catalog entry's 'tmt.plan'. Defaults to running every enabled plan tmt discovers in the test source. Required with '--provision virtual', since hardware export is resolved per-plan.
+      --provision string     TMT provisioner mode: 'virtual' (default) runs tests in QEMU; 'local' runs on this machine (must be Azure Linux 4) (default "virtual")
+  -r, --rpm strings          Local RPM to install before testing (required; may be repeated). Typically include the main package and -tests package.
+      --source-dir string    Run tmt straight from this local fmf tree instead of cloning the catalog 'source'. Accepts the output of either 'azldev component render' (with 'render.skip-file-filter = true') or 'azldev component prepare-sources'. Local inner-loop convenience; not used by cloud (TEE) runs.
+  -t, --test strings         Mapped TMT test name to run (may be repeated; defaults to all)
+      --test-source string   TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)
+      --work-dir string      Directory for cloned metadata and TMT artifacts (default: current directory)
 ```
 
 ### Options inherited from parent commands
