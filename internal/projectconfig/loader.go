@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -56,12 +58,33 @@ func loadAndResolveProjectConfig(
 	defaultConfig.LocklessComponents = options.locklessComponents
 	resolvedCfg := &defaultConfig
 
+	var optIns []componentTMTOptIn
+
 	for _, configFilePath := range configFilePaths {
 		// Load the project config file and all transitive includes.
-		err := loadAndMergeConfigWithIncludes(resolvedCfg, fs, configFilePath, options)
+		loadedCfgs, err := loadProjectConfigWithIncludes(fs, configFilePath, options, nil)
 		if err != nil {
 			return nil, err
 		}
+
+		for _, loadedCfg := range loadedCfgs {
+			config, fragments := splitTMTOptIns(loadedCfg)
+			optIns = append(optIns, fragments...)
+
+			if err := mergeConfigFile(resolvedCfg, config, options); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	for _, optIn := range optIns {
+		component, ok := resolvedCfg.Components[optIn.name]
+		if !ok {
+			return nil, fmt.Errorf("%w: TMT opt-in for %q in %s", ErrUndefinedComponent, optIn.name, optIn.path)
+		}
+
+		component.Tests = mergeComponentTests(component.Tests, optIn.tests)
+		resolvedCfg.Components[optIn.name] = component
 	}
 
 	for componentName, component := range resolvedCfg.Components {
@@ -86,34 +109,32 @@ func loadAndResolveProjectConfig(
 	return resolvedCfg, nil
 }
 
-func loadAndMergeConfigWithIncludes(
-	configToUpdate *ProjectConfig, fs opctx.FS, filePath string,
-	options loadOptions,
-) error {
-	// Load the project config file and all transitive includes.
-	loadedCfgs, err := loadProjectConfigWithIncludes(fs, filePath, options, nil)
-	if err != nil {
-		return err
-	}
-
-	// Go through all the loaded configs and merge them into the resolved config.
-	err = mergeConfigFiles(configToUpdate, loadedCfgs, options)
-	if err != nil {
-		return err
-	}
-
-	return nil
+type componentTMTOptIn struct {
+	name, path string
+	tests      *ComponentTestsConfig
 }
 
-func mergeConfigFiles(resolvedCfg *ProjectConfig, loadedCfgs []*ConfigFile, options loadOptions) error {
-	for _, loadedCfg := range loadedCfgs {
-		err := mergeConfigFile(resolvedCfg, loadedCfg, options)
-		if err != nil {
-			return err
+func splitTMTOptIns(cfg *ConfigFile) (*ConfigFile, []componentTMTOptIn) {
+	if !strings.HasSuffix(cfg.sourcePath, ".tests.toml") {
+		return cfg, nil
+	}
+
+	filtered := *cfg
+	filtered.Components = maps.Clone(cfg.Components)
+
+	var optIns []componentTMTOptIn
+
+	for name, component := range cfg.Components {
+		tests := component.Tests
+
+		component.Tests = nil
+		if tests != nil && tests.Tmt != nil && tests.Tests == nil && reflect.ValueOf(component).IsZero() {
+			optIns = append(optIns, componentTMTOptIn{name: name, path: cfg.sourcePath, tests: tests})
+			delete(filtered.Components, name)
 		}
 	}
 
-	return nil
+	return &filtered, optIns
 }
 
 func mergeConfigFile(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile, options loadOptions) error {
@@ -159,6 +180,8 @@ func mergeConfigFile(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile, options 
 	if err := mergeTests(resolvedCfg, loadedCfg); err != nil {
 		return err
 	}
+
+	mergeTmt(resolvedCfg, loadedCfg)
 
 	if err := mergeTestGroups(resolvedCfg, loadedCfg); err != nil {
 		return err
@@ -414,6 +437,21 @@ func mergeTests(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile) error {
 	}
 
 	return nil
+}
+
+// mergeTmt appends the dist-git enabled components from a loaded config file; the
+// merged list is checked for duplicates and unknown components during validation.
+func mergeTmt(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile) {
+	if loadedCfg.Tmt == nil || loadedCfg.Tmt.DistGit == nil {
+		return
+	}
+
+	if resolvedCfg.Tmt == nil {
+		resolvedCfg.Tmt = &TmtDiscoveryConfig{DistGit: &TmtDistGitConfig{}}
+	}
+
+	distGit := resolvedCfg.Tmt.DistGit
+	distGit.EnabledComponents = append(distGit.EnabledComponents, loadedCfg.Tmt.DistGit.EnabledComponents...)
 }
 
 // mergeTestGroups merges named test groups from a loaded config file into the

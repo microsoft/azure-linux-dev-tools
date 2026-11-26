@@ -5,6 +5,7 @@
 package projectconfig
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,6 +26,63 @@ func TestLoadAndResolveProjectConfig(t *testing.T) {
 	config, err := loadAndResolveProjectConfig(ctx.FS(), loadOptions{}, "/non/existent")
 	require.ErrorIs(t, err, os.ErrNotExist)
 	assert.Nil(t, config)
+}
+
+func TestSharedTMTOptIn(t *testing.T) {
+	const (
+		declaration = "/project/packages/systemd.comp.toml"
+		shared      = "/project/tests/tmt.tests.toml"
+	)
+
+	for _, withoutLockfile := range []bool{false, true} {
+		for _, order := range [][]string{{declaration, shared}, {shared, declaration}} {
+			t.Run(fmt.Sprintf("withoutLockfile=%t/first=%s", withoutLockfile, filepath.Base(order[0])), func(t *testing.T) {
+				fs := testctx.NewCtx().FS()
+				write := func(path, contents string) {
+					t.Helper()
+					require.NoError(t, fileutils.MkdirAll(fs, filepath.Dir(path)))
+					require.NoError(t, fileutils.WriteFile(fs, path, []byte(contents), fileperms.PrivateFile))
+				}
+				write(testConfigPath, fmt.Sprintf(`includes = [%q, %q]
+[default-component-config]
+overlay-files = ["overlays/*.overlay.toml"]`, order[0], order[1]))
+				write(declaration, "[components.systemd.tests.tmt]\nkind = 'functional'")
+				write("/project/packages/overlays/backport.overlay.toml", validBackportOverlayFile)
+				write(shared, `[components.systemd.tests.tmt]
+plan = "/smoke"
+[tests.catalog]
+type = "tmt"
+kind = "functional"
+[tests.catalog.tmt]
+plan = "/catalog"`)
+
+				options := loadOptions{withoutLockfile: withoutLockfile}
+				cfg, err := loadAndResolveProjectConfig(fs, options, testConfigPath)
+				require.NoError(t, err)
+				assert.Contains(t, cfg.Tests, "catalog")
+				component := cfg.Components["systemd"]
+				require.NotNil(t, component.SourceConfigFile)
+				assert.Equal(t, declaration, component.SourceConfigFile.sourcePath)
+				require.NotNil(t, component.Tests)
+				require.NotNil(t, component.Tests.Tmt)
+				assert.Equal(t, TestKindFunctional, component.Tests.Tmt.Kind)
+				assert.Equal(t, "/smoke", component.Tests.Tmt.Plan)
+				resolved, err := ResolveComponentConfig(component, cfg.DefaultComponentConfig, ComponentConfig{}, nil, nil)
+				require.NoError(t, err)
+				expanded, err := ExpandResolvedOverlayFiles(fs, resolved, resolved.SourceConfigFile.Dir(), false)
+				require.NoError(t, err)
+				assert.Len(t, expanded.Overlays, 2)
+
+				write(shared, "[components.systmed.tests.tmt]")
+
+				cfg, err = loadAndResolveProjectConfig(fs, options, testConfigPath)
+				require.ErrorIs(t, err, ErrUndefinedComponent)
+				require.ErrorContains(t, err, "systmed")
+				require.ErrorContains(t, err, shared)
+				assert.Nil(t, cfg)
+			})
+		}
+	}
 }
 
 func TestLoadAndResolveProjectConfig_SyntaxError(t *testing.T) {
@@ -1732,4 +1790,61 @@ upstream-distro = { name = "fedora", version = "rawhide" }
 	assert.Equal(t, "1234567abcdef", component.Spec.UpstreamCommit)
 	require.NotNil(t, component.UpstreamCommitConfigFile())
 	assert.Equal(t, "/project/component.toml", component.UpstreamCommitConfigFile().sourcePath)
+}
+
+func TestLoadAndResolveProjectConfig_TmtDistGit(t *testing.T) {
+	const mainFile = "includes = [\"include.toml\"]\n[components.a]\n[components.b]\n"
+
+	tests := []struct {
+		name         string
+		main, extra  string
+		wantEnabled  []string
+		wantErr      error
+		wantAnyError bool
+	}{
+		{
+			name:        "merged across files",
+			main:        mainFile + "[tmt.dist-git]\nenabled-components = [\"a\"]\n",
+			extra:       "[tmt.dist-git]\nenabled-components = [\"b\"]\n",
+			wantEnabled: []string{"a", "b"},
+		},
+		{
+			name:    "undefined component",
+			main:    mainFile + "[tmt.dist-git]\nenabled-components = [\"missing\"]\n",
+			extra:   "",
+			wantErr: ErrUndefinedTmtDistGitComponent,
+		},
+		{
+			name:         "duplicate across files",
+			main:         mainFile + "[tmt.dist-git]\nenabled-components = [\"a\"]\n",
+			extra:        "[tmt.dist-git]\nenabled-components = [\"a\"]\n",
+			wantAnyError: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := testctx.NewCtx()
+			require.NoError(t, fileutils.MkdirAll(ctx.FS(), "/project"))
+			require.NoError(t, fileutils.WriteFile(ctx.FS(), testConfigPath, []byte(test.main), fileperms.PrivateFile))
+			require.NoError(t, fileutils.WriteFile(ctx.FS(), "/project/include.toml", []byte(test.extra), fileperms.PrivateFile))
+
+			config, err := loadAndResolveProjectConfig(ctx.FS(), loadOptions{}, testConfigPath)
+
+			if test.wantErr != nil {
+				require.ErrorIs(t, err, test.wantErr)
+
+				return
+			}
+
+			if test.wantAnyError {
+				require.Error(t, err)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, test.wantEnabled, config.Tmt.DistGit.EnabledComponents)
+		})
+	}
 }

@@ -118,7 +118,7 @@ type TestDefinition struct {
 
 	// RequiredCapabilities lists capability tokens an image must declare to be a
 	// valid target for this test. Tokens are matched against [ImageCapabilities].
-	RequiredCapabilities []string `toml:"required-capabilities,omitempty" json:"requiredCapabilities,omitempty" jsonschema:"title=Required capabilities,description=Capability tokens the image must declare"`
+	RequiredCapabilities []string `toml:"required-capabilities,omitempty" json:"requiredCapabilities,omitzero" jsonschema:"title=Required capabilities,description=Capability tokens the image must declare"`
 
 	// Framework-specific subtables. Kept untyped so framework schema can evolve
 	// independently of the dev-tools type definitions.
@@ -189,7 +189,16 @@ type TestRef struct {
 //	tests.tests = [{ name = "..." }, { group = "..." }]
 type ComponentTestsConfig struct {
 	// Tests is the list of test or test-group references that apply to the component.
-	Tests []TestRef `toml:"tests,omitempty" json:"tests,omitempty" jsonschema:"title=Tests,description=Per-component test or test-group references"`
+	Tests []TestRef           `toml:"tests,omitempty" json:"tests,omitempty" jsonschema:"title=Tests,description=Per-component test or test-group references"`
+	Tmt   *ComponentTMTConfig `toml:"tmt,omitempty"   json:"tmt,omitempty"   jsonschema:"title=Component TMT test"`
+}
+
+// ComponentTMTConfig declares a component-named TMT test alongside catalog refs.
+type ComponentTMTConfig struct {
+	Kind                 TestKind         `toml:"kind,omitempty"                  json:"kind,omitempty"                jsonschema:"enum=functional,enum=performance"`
+	RequiredCapabilities []string         `toml:"required-capabilities,omitempty" json:"requiredCapabilities,omitzero"`
+	Plan                 string           `toml:"plan,omitempty"                  json:"plan,omitempty"`
+	Source               *GitSourceConfig `toml:"source,omitempty"                json:"source,omitempty"`
 }
 
 // ResolveTestRefs expands a list of [TestRef] entries into concrete tests.
@@ -306,13 +315,71 @@ func dedupeResolvedTestsByName(tests []ResolvedTest) []ResolvedTest {
 	return deduped
 }
 
-// ResolveComponentTests expands the new-style test refs associated with a component.
+// ResolveComponentTests expands catalog refs in order, then appends the component's inline TMT test, if present.
 func (cfg *ProjectConfig) ResolveComponentTests(component *ComponentConfig) ([]ResolvedTest, error) {
 	if component == nil || component.Tests == nil {
 		return nil, nil
 	}
 
-	return cfg.ResolveTestRefs(component.Tests.Tests)
+	resolved, err := cfg.ResolveTestRefs(component.Tests.Tests)
+	if err != nil {
+		return nil, err
+	}
+
+	if component.Tests.Tmt != nil {
+		definition, err := component.Tests.Tmt.testDefinition(component.Name)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, test := range resolved {
+			if test.Name == component.Name {
+				return nil, fmt.Errorf("%w: component %#q inline TMT test conflicts with a referenced test",
+					ErrDuplicateTestRef, component.Name)
+			}
+		}
+
+		resolved = append(resolved, ResolvedTest{Name: component.Name, Definition: definition})
+	}
+
+	seenExternal := make(map[string]struct{})
+
+	for _, test := range resolved {
+		if test.Definition.Type != "tmt" || test.Definition.Tmt["source"] == nil {
+			continue
+		}
+
+		seenExternal[test.Name] = struct{}{}
+	}
+
+	if len(seenExternal) > 1 {
+		return nil, fmt.Errorf("component %#q maps more than one external TMT test; at most one is allowed", component.Name)
+	}
+
+	return resolved, nil
+}
+
+func (inline *ComponentTMTConfig) testDefinition(name string) (TestDefinition, error) {
+	definition := TestDefinition{
+		Type:                 "tmt",
+		Kind:                 inline.Kind,
+		RequiredCapabilities: inline.RequiredCapabilities,
+		Tmt:                  map[string]any{},
+	}
+	if inline.Plan != "" {
+		definition.Tmt["plan"] = inline.Plan
+	}
+
+	if source := inline.Source; source != nil {
+		if strings.TrimSpace(source.GitURL) == "" {
+			return TestDefinition{}, fmt.Errorf("%w: component %#q tmt.source requires non-empty 'git-url': %w",
+				ErrInvalidTmtConfig, name, ErrMissingTestField)
+		}
+
+		definition.Tmt["source"] = map[string]any{"git-url": source.GitURL, "ref": source.Ref}
+	}
+
+	return definition, definition.Validate(name)
 }
 
 // Validate checks that exactly one framework subtable is set and it matches Type.

@@ -16,7 +16,7 @@ A component definition tells azldev where to find the spec file, how to customiz
 | Render config | `render` | [RenderConfig](#render-configuration) | No | Options controlling spec rendering behavior |
 | Source files | `source-files` | array of [SourceFileReference](#source-file-references) | No | Additional source files to download for this component |
 | Package overrides | `packages` | map of string → [PackageConfig](package-groups.md#package-config) | No | Exact per-package configuration overrides; highest priority in the resolution order |
-| Tests | `tests` | [ComponentTests](#component-tests) | No | Test references that apply to this component (see [Tests and Test Groups](tests.md)) |
+| Tests | `tests` | [ComponentTests](#component-tests) | No | Catalog references and an optional component-specific TMT test |
 
 ### Bare Components
 
@@ -412,14 +412,15 @@ rpm-channel = "none"
 
 ## Component Tests
 
-The `[components.<name>.tests]` subtable lists test or test-group
-references that apply to the component. Each entry is a [TestRef](tests.md#test-reference)
+The `[components.<name>.tests]` subtable can declare a TMT test alongside
+catalog references. Each catalog entry is a [TestRef](tests.md#test-reference)
 with exactly one of `name` or `group`. The `sku-groups` field is **not** allowed
 here — it applies only to image test references.
 
 | Field | TOML Key | Type | Required | Description |
 |-------|----------|------|----------|-------------|
 | Tests | `tests` | array of [TestRef](tests.md#test-reference) | No | References to `[tests.<name>]` entries or `[test-groups.<name>]` entries |
+| TMT | `tmt` | table | No | Opts in to a [component TMT test](tests.md#component-tmt-tests) named after the component. An empty table uses the configured defaults. |
 
 ```toml
 [components.kernel.tests]

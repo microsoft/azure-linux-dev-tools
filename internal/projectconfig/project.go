@@ -48,6 +48,9 @@ type ProjectConfig struct {
 	// Definitions of individual tests.
 	Tests map[string]TestDefinition `toml:"tests,omitempty" json:"tests,omitempty" jsonschema:"title=Tests,description=Mapping of test names to configurations"`
 
+	// Project-wide TMT discovery metadata.
+	Tmt *TmtDiscoveryConfig `toml:"tmt,omitempty" json:"tmt,omitempty" jsonschema:"title=TMT discovery,description=Project-wide TMT discovery metadata"`
+
 	// Definitions of named test groups.
 	TestGroups map[string]TestGroup `toml:"test-groups,omitempty" json:"testGroups,omitempty" jsonschema:"title=Test Groups,description=Mapping of test group names to configurations"`
 
@@ -116,6 +119,14 @@ func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
 		return err
 	}
 
+	if err := cfg.validateComponentTMT(); err != nil {
+		return err
+	}
+
+	if err := validateTmtDistGit(cfg.Tmt, cfg.Components); err != nil {
+		return err
+	}
+
 	if err := validateRpmRepos(cfg.Resources.RpmRepos); err != nil {
 		return err
 	}
@@ -135,8 +146,45 @@ func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
 		return err
 	}
 
-	if err := validateDistroVersionInputs(cfg.Distros, &cfg.Resources, effectiveRepos); err != nil {
+	return validateDistroVersionInputs(cfg.Distros, &cfg.Resources, effectiveRepos)
+}
+
+func (cfg *ProjectConfig) validateComponentTMT() error {
+	for name, component := range cfg.Components {
+		if component.Tests != nil {
+			component.Name = name
+			if _, err := cfg.ResolveComponentTests(&component); err != nil {
+				return err
+			}
+		}
+	}
+
+	validateDefaults := func(scope string, tests *ComponentTestsConfig) error {
+		if tests == nil || tests.Tmt == nil {
+			return nil
+		}
+
+		_, err := tests.Tmt.testDefinition(scope + "default-component-config.tests.tmt")
+
 		return err
+	}
+	if err := validateDefaults("", cfg.DefaultComponentConfig.Tests); err != nil {
+		return err
+	}
+
+	for name, group := range cfg.ComponentGroups {
+		if err := validateDefaults("component-groups."+name+".", group.DefaultComponentConfig.Tests); err != nil {
+			return err
+		}
+	}
+
+	for name, distro := range cfg.Distros {
+		for versionName, version := range distro.Versions {
+			scope := "distros." + name + ".versions." + versionName + "."
+			if err := validateDefaults(scope, version.DefaultComponentConfig.Tests); err != nil {
+				return err
+			}
+		}
 	}
 
 	return nil

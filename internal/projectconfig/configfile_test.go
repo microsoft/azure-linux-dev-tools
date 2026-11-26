@@ -5,17 +5,40 @@ package projectconfig_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"testing"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
+	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestProjectConfigFileValidation_EmptyFile(t *testing.T) {
 	file := projectconfig.ConfigFile{}
+	assert.NoError(t, file.Validate())
+}
+
+func TestProjectConfigFileValidation_TmtDistGit(t *testing.T) {
+	var file projectconfig.ConfigFile
+
+	decoder := toml.NewDecoder(bytes.NewBufferString(`[tmt.dist-git]
+enabled-components = ["bash", "hostname", "selinux-policy", "util-linux"]
+`)).DisallowUnknownFields()
+	require.NoError(t, decoder.Decode(&file))
+	require.NoError(t, file.Validate())
+	require.NotNil(t, file.Tmt)
+	require.NotNil(t, file.Tmt.DistGit)
+	assert.Equal(t, []string{"bash", "hostname", "selinux-policy", "util-linux"}, file.Tmt.DistGit.EnabledComponents)
+
+	for _, names := range [][]string{{"bash", "bash"}, {""}} {
+		file.Tmt.DistGit.EnabledComponents = names
+		require.Error(t, file.Validate())
+	}
+
+	file.Tmt.DistGit.EnabledComponents = nil
 	assert.NoError(t, file.Validate())
 }
 
@@ -1033,6 +1056,167 @@ func TestProjectConfigResolveComponentTests_ExpandsGroups(t *testing.T) {
 	require.Len(t, resolved, 1)
 	assert.Equal(t, "bash-fedora-shell", resolved[0].Name)
 	assert.Equal(t, "tmt", resolved[0].Definition.Type)
+}
+
+func TestProjectConfigResolveComponentTests_InlineTMT(t *testing.T) {
+	cfg := projectconfig.NewProjectConfig()
+	cfg.Tests = map[string]projectconfig.TestDefinition{"shared": {Type: "tmt", Tmt: map[string]any{}}}
+	source := projectconfig.GitSourceConfig{
+		GitURL: "https://example.org/bash.git",
+		Ref:    "0123456789abcdef0123456789abcdef01234567",
+	}
+	component := &projectconfig.ComponentConfig{Name: "bash", Tests: &projectconfig.ComponentTestsConfig{
+		Tests: []projectconfig.TestRef{{Name: "shared"}},
+		Tmt: &projectconfig.ComponentTMTConfig{
+			Kind:                 projectconfig.TestKindFunctional,
+			RequiredCapabilities: []string{"network"}, Plan: "/plans/shell", Source: &source,
+		},
+	}}
+
+	resolved, err := cfg.ResolveComponentTests(component)
+	require.NoError(t, err)
+	require.Equal(t, []projectconfig.ResolvedTest{
+		{Name: "shared", Definition: cfg.Tests["shared"]},
+		{Name: "bash", Definition: projectconfig.TestDefinition{
+			Type: "tmt", Kind: projectconfig.TestKindFunctional,
+			RequiredCapabilities: []string{"network"}, Tmt: map[string]any{
+				"plan": "/plans/shell", "source": map[string]any{"git-url": source.GitURL, "ref": source.Ref},
+			},
+		}},
+	}, resolved)
+}
+
+func TestProjectConfigResolveComponentTests_AllowsDistGitAndOneExternal(t *testing.T) {
+	cfg := projectconfig.NewProjectConfig()
+	cfg.Tests = map[string]projectconfig.TestDefinition{
+		"local": {Type: "tmt", Tmt: map[string]any{}},
+		"remote": {
+			Type: "tmt",
+			Tmt: map[string]any{"source": map[string]any{
+				"git-url": "repo", "ref": "0123456789012345678901234567890123456789",
+			}},
+		},
+	}
+	component := &projectconfig.ComponentConfig{Name: "bash", Tests: &projectconfig.ComponentTestsConfig{
+		Tests: []projectconfig.TestRef{{Name: "local"}, {Name: "remote"}},
+	}}
+
+	resolved, err := cfg.ResolveComponentTests(component)
+	require.NoError(t, err)
+	require.Len(t, resolved, 2)
+}
+
+func TestProjectConfigResolveComponentTests_RejectsMultipleExternalTests(t *testing.T) {
+	cfg := projectconfig.NewProjectConfig()
+	gitSource := map[string]any{"git-url": "repo", "ref": "0123456789012345678901234567890123456789"}
+	cfg.Tests = map[string]projectconfig.TestDefinition{
+		"remote-one": {Type: "tmt", Tmt: map[string]any{"source": gitSource}},
+		"remote-two": {Type: "tmt", Tmt: map[string]any{"source": gitSource}},
+	}
+	component := &projectconfig.ComponentConfig{Name: "bash", Tests: &projectconfig.ComponentTestsConfig{
+		Tests: []projectconfig.TestRef{{Name: "remote-one"}, {Name: "remote-two"}},
+	}}
+
+	resolved, err := cfg.ResolveComponentTests(component)
+	require.ErrorContains(t, err, "at most one")
+	require.Nil(t, resolved)
+}
+
+func TestProjectConfigResolveComponentTests_RejectsInlineAndNamedExternalTests(t *testing.T) {
+	cfg := projectconfig.NewProjectConfig()
+	cfg.Tests = map[string]projectconfig.TestDefinition{
+		"remote": {Type: "tmt", Tmt: map[string]any{"source": map[string]any{
+			"git-url": "repo", "ref": "0123456789012345678901234567890123456789",
+		}}},
+	}
+	component := &projectconfig.ComponentConfig{Name: "bash", Tests: &projectconfig.ComponentTestsConfig{
+		Tests: []projectconfig.TestRef{{Name: "remote"}},
+		Tmt: &projectconfig.ComponentTMTConfig{
+			Source: &projectconfig.GitSourceConfig{
+				GitURL: "other", Ref: "0123456789012345678901234567890123456789",
+			},
+		},
+	}}
+
+	resolved, err := cfg.ResolveComponentTests(component)
+	require.ErrorContains(t, err, "at most one")
+	require.Nil(t, resolved)
+}
+
+func TestProjectConfigResolveComponentTests_InlineTMTCapabilities(t *testing.T) {
+	cfg := projectconfig.NewProjectConfig()
+
+	for _, testCase := range []struct{ name, field, wantJSON string }{
+		{"absent", "", `{}`},
+		{"empty", "required-capabilities = []", `{"requiredCapabilities":[]}`},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			component := projectconfig.ComponentConfig{Name: "bash"}
+			decoder := toml.NewDecoder(bytes.NewBufferString("[tests.tmt]\n" + testCase.field)).DisallowUnknownFields()
+			require.NoError(t, decoder.Decode(&component))
+			encoded, err := json.Marshal(component.Tests.Tmt)
+			require.NoError(t, err)
+			require.JSONEq(t, testCase.wantJSON, string(encoded))
+
+			resolved, err := cfg.ResolveComponentTests(&component)
+			require.NoError(t, err)
+			require.Len(t, resolved, 1)
+			require.Equal(t, "bash", resolved[0].Name)
+			require.Equal(t, map[string]any{}, resolved[0].Definition.Tmt)
+			encoded, err = json.Marshal(resolved[0].Definition)
+			require.NoError(t, err)
+
+			if testCase.field == "" {
+				require.JSONEq(t, `{"type":"tmt"}`, string(encoded))
+			} else {
+				require.JSONEq(t, `{"type":"tmt","requiredCapabilities":[]}`, string(encoded))
+			}
+		})
+	}
+}
+
+func TestProjectConfigResolveComponentTests_InvalidInlineTMT(t *testing.T) {
+	cfg := projectconfig.NewProjectConfig()
+	for _, testCase := range []struct {
+		name   string
+		inline projectconfig.ComponentTMTConfig
+		want   error
+	}{
+		{"kind", projectconfig.ComponentTMTConfig{Kind: "unknown"}, projectconfig.ErrUnknownTestKind},
+		{"blank URL", projectconfig.ComponentTMTConfig{
+			Source: &projectconfig.GitSourceConfig{GitURL: " "},
+		}, projectconfig.ErrMissingTestField},
+		{"missing ref", projectconfig.ComponentTMTConfig{
+			Source: &projectconfig.GitSourceConfig{GitURL: "repo"},
+		}, projectconfig.ErrMissingTestField},
+		{"branch ref", projectconfig.ComponentTMTConfig{
+			Source: &projectconfig.GitSourceConfig{GitURL: "repo", Ref: "main"},
+		}, projectconfig.ErrInvalidGitRef},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			component := &projectconfig.ComponentConfig{
+				Name: "bash", Tests: &projectconfig.ComponentTestsConfig{Tmt: &testCase.inline},
+			}
+			resolved, err := cfg.ResolveComponentTests(component)
+			require.ErrorIs(t, err, testCase.want)
+			require.Nil(t, resolved)
+		})
+	}
+}
+
+func TestProjectConfigResolveComponentTests_InlineTMTCollision(t *testing.T) {
+	cfg := projectconfig.NewProjectConfig()
+	cfg.Tests = map[string]projectconfig.TestDefinition{"bash": {Type: "tmt", Tmt: map[string]any{}}}
+
+	cfg.TestGroups = map[string]projectconfig.TestGroup{"shell": {Tests: []projectconfig.TestRef{{Name: "bash"}}}}
+	for _, ref := range []projectconfig.TestRef{{Name: "bash"}, {Group: "shell"}} {
+		component := &projectconfig.ComponentConfig{Name: "bash", Tests: &projectconfig.ComponentTestsConfig{
+			Tests: []projectconfig.TestRef{ref}, Tmt: &projectconfig.ComponentTMTConfig{},
+		}}
+		resolved, err := cfg.ResolveComponentTests(component)
+		require.ErrorIs(t, err, projectconfig.ErrDuplicateTestRef)
+		require.Nil(t, resolved)
+	}
 }
 
 func TestProjectConfigFileValidation_DefaultProjectInfo(t *testing.T) {
