@@ -186,11 +186,15 @@ func TestComponentTomlSkillDocumentsRPMDevBumpspecPreview(t *testing.T) {
 }
 
 func TestOverlaysSkillDocumentsSpecEditorDeprecation(t *testing.T) {
-	doc, err := agentskill.SkillDocument("azldev-overlays", testParams())
-	require.NoError(t, err)
-	assert.Contains(t, doc, "The structural editor is the default")
-	assert.Contains(t, doc, "The `legacy` editor is deprecated")
-	assert.Contains(t, doc, "The former `experimental` value is no longer accepted")
+	for _, withoutLockfile := range []bool{false, true} {
+		t.Run(map[bool]string{false: "lock-file", true: "without-lockfile"}[withoutLockfile], func(t *testing.T) {
+			doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-overlays", testParams())
+			require.NoError(t, err)
+			assert.Contains(t, doc, "The structural editor is the default")
+			assert.Contains(t, doc, "The `legacy` editor is deprecated")
+			assert.Contains(t, doc, "The former `experimental` value is no longer accepted")
+		})
+	}
 }
 
 func TestImageSkillDocumentsSKUGroupGuidance(t *testing.T) {
