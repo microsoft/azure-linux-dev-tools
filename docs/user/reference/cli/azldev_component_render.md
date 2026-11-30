@@ -49,7 +49,8 @@ used as-is; the previous render (spec, changelog, Version, and upstream commit)
 is still read from committed files only. Output must be inside the project
 repository; install rpmdev-bumpspec.
 --check-only stops before bumping or replacing output.
-Lockless rendering never uses mock or rpmautospec process-distgit.
+Lockless rendering never uses mock. Temporary NEVR validation may run host
+rpmautospec process-distgit against extracted history, without changing rendered output.
 The spec retains its RPM macros, including %autorelease and %autochangelog.
 All prepared files except .git are retained, without filtering or spectool. Host
 rpmautospec generate-changelog/calculate-release are used only when needed for

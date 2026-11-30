@@ -156,8 +156,9 @@ explicitly selected for this transactional strategy. `%autorelease` behavior is 
 **Exception:** Rendering a lockless upstream component with a non-autorelease
 Release invokes host `rpmdev-bumpspec -c` without requiring the flag.
 Autorelease renders skip bumpspec. See the
-[lockless rendering workflow](../../how-to/preview-without-lockfile.md#render-and-commit-an-upstream-component)
-for release/changelog carryover and automatic output commits.
+[lockless rendering workflow](../../how-to/preview-without-lockfile.md#render-and-commit-a-component)
+for release/changelog carryover. Render never commits output; commit the
+rendered files yourself.
 
 Lockless builds instead use committed rendered dist-git history and Mock's
 rpmautospec plugin; they reject `--rpmdev-bumpspec` and `--without-git`.

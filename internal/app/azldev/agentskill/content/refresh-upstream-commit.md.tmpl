@@ -59,12 +59,16 @@ Local lockless components exclude the TOML defining the local spec path and
 participate in unchanged-render checks. Their Release and changelog remain unchanged.
 
 ```sh
-azldev comp render -p <name>
+azldev comp render -p <name> --commit-message "Describe the component changes"
 git add <changed-component-config-and-source-paths> \
 	{{ .UpstreamCommitsDir }}/<name>.toml \
 	{{ .RenderedSpecsDir }}/<first-char>/<name>/
 git commit -m "fix(<name>): ..."
 ```
+
+For upstream non-autorelease components with uncommitted input changes,
+`--commit-message` is required. Omit it only when automatic message detection
+can use committed input changes, or when the component does not need a message.
 
 Rendering clones only the effective upstream distro's `dist-git-branch`, keeping
 its full history rather than making a shallow clone. If the last render's
@@ -181,7 +185,9 @@ fail the render even without `--fail-on-error`, leaving existing output untouche
 All prepared dist-git files except `.git` are retained,
 without file filtering or `spectool` queries. Synthetic history and its
 legacy release adjustment are skipped during lockless rendering.
-Lockless rendering never uses mock or `rpmautospec process-distgit`; the output
+Lockless rendering never uses mock. Temporary NEVR validation may run host
+`rpmautospec process-distgit` against extracted history, without changing rendered output.
+The output
 retains `%autorelease`, `%autochangelog`, and other RPM macros unexpanded, and
 preserves the `changelog` sidecar.
 

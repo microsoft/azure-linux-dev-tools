@@ -79,7 +79,9 @@ non-autorelease requires a higher NEVR. Invalid values fail with both NEVRs show
 Validation errors leave existing output untouched and fail even without `--fail-on-error`.
 First renders, `--check-only`, and dry runs skip this replacement-time check.
 `--no-change-rebuild` never bypasses the NEVR check.
-It never uses mock or `rpmautospec process-distgit`; RPM macros remain unexpanded.
+It never uses mock. Temporary NEVR validation may run host
+`rpmautospec process-distgit` against extracted history, without changing rendered output.
+RPM macros remain unexpanded in rendered output.
 It retains all prepared dist-git files except `.git`, without file filtering or
 `spectool` queries, and replaces that component's output directory.
 Rendering never stages or commits; commit the rendered output yourself, because the

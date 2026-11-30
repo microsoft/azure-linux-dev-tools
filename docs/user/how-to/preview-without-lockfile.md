@@ -249,9 +249,12 @@ path, retain other TOML sidecars, and participate in unchanged-render checks.
 All lockless rendering runs on the host without mock;
 components using lock files retain their existing mock-based rendering.
 
-Rendering never checks for uncommitted or untracked files: working-tree inputs
-anywhere in the repository (component TOML, overlays, local sources, and so on)
-are used as-is. The previous render baseline — the committed rendered spec,
+Rendering uses working-tree inputs anywhere in the repository (component TOML,
+overlays, local sources, and so on) as-is, including untracked files. There is no
+repository-wide clean-tree requirement. However, automatic changelog-message
+detection for upstream non-autorelease components rejects uncommitted changes
+to relevant component inputs; commit those inputs first or pass `--commit-message`.
+The previous render baseline — the committed rendered spec,
 changelog, and `Version:`, and the upstream pin from committed TOML history at
 the last render — is always read from committed files only, so uncommitted
 rendered output never affects carryover. The current upstream pin comes from
