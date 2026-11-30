@@ -93,8 +93,9 @@ It never prompts and never stages or commits; commit the rendered output yoursel
 Uncommitted inputs are used as-is, but the previous render baseline is read from
 committed files only.
 Install host `rpmdevtools`, `rpm-build`, and `rpmautospec` as needed.
-Lockless rendering never uses mock or `rpmautospec process-distgit`; RPM macros
-remain unexpanded and the `changelog` sidecar is preserved. Synthetic history and
+Lockless rendering never uses mock. Temporary NEVR validation may run host
+`rpmautospec process-distgit` against extracted history, without changing rendered output.
+RPM macros remain unexpanded and the `changelog` sidecar is preserved. Synthetic history and
 its legacy release adjustment are skipped during rendering.
 Local lockless components skip upstream carryover; Release and changelog remain unchanged.
 They exclude the TOML defining the local spec path, retain other TOML sidecars,

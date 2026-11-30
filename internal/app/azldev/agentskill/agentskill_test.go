@@ -261,7 +261,9 @@ func TestSkillsDocumentLocklessRender(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, doc, "host `rpmdev-bumpspec`")
 		assert.Contains(t, doc, "`--check-only` stops before bumping or replacing output")
-		assert.Contains(t, doc, "never uses mock or `rpmautospec process-distgit`")
+		assert.Contains(t, doc, "never uses mock.")
+		assert.Contains(t, doc, "Temporary NEVR validation may run host")
+		assert.Contains(t, doc, "`rpmautospec process-distgit` against extracted history, without changing rendered output.")
 		assert.Contains(t, doc, "all prepared dist-git files except `.git`")
 		assert.NotContains(t, doc, "host `spectool` filtering")
 		assert.Contains(t, doc, "prepares the changelog before Release")
@@ -345,6 +347,25 @@ func TestSkillsDocumentLocklessRender(t *testing.T) {
 	assert.Contains(t, doc, "`azldev comp make-lockless`")
 	assert.Contains(t, doc, "spaces and tabs after `Release:`")
 	assert.NotContains(t, doc, "git commit --amend")
+	assert.Contains(t, doc, `azldev comp render -p <name> --commit-message "Describe the component changes"`)
+	assert.Contains(t, doc, "Temporary NEVR validation may run host")
+	assert.Contains(t, doc, "`rpmautospec process-distgit` against extracted history, without changing rendered output.")
+}
+
+func TestOverlaysSkillDocumentsLocklessFinalization(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-overlays", testParams())
+		require.NoError(t, err)
+
+		assert.Contains(t, doc, `azldev comp render -p <name> --commit-message "Describe the overlay changes"`)
+
+		if !withoutLockfile {
+			assert.Contains(t, doc, "For a locked component, finalize the lock and changelog")
+		}
+
+		assert.Contains(t, doc, "For a lockless component, stage and commit the overlay inputs and rendered")
+		assert.Contains(t, doc, "Do not update its lock file or re-render after committing")
+	}
 }
 
 func TestImageSkillDocumentsSKUGroupGuidance(t *testing.T) {
