@@ -63,6 +63,9 @@ upstream.'. Changed output with no commit that changed the component, or
 uncommitted changes to the component's inputs, fail the render unless
 --commit-message is given. An unchanged render allowed by --no-change-rebuild
 uses 'No-change rebuild.'.
+When an upstream autorelease render creates or changes the 'changelog' file,
+prepend an entry for the current release using the same message rules.
+Unchanged changelog files are preserved so rpmautospec can generate later entries.
 Autorelease skips bumpspec. Rendering never prompts for a message.
 Before replacing existing lockless output, compare NEVRs using host rpmspec.
 Autorelease requires an equal or higher NEVR; non-autorelease requires a higher NEVR.`
@@ -175,7 +178,7 @@ func addRenderOptions(cmd *cobra.Command, options *RenderOptions) {
 		"allow unchanged upstream renders and local autorelease renders; record a timestamp only for autorelease")
 	addRPMDevBumpspecFlag(cmd, &options.RPMDevBumpspec)
 	cmd.Flags().StringVar(&options.CommitMessage, "commit-message", "",
-		"changelog text for lockless rpmdev-bumpspec release bumps, instead of text detected from "+
+		"changelog text for lockless release entries, instead of text detected from "+
 			"project commits; upstream changes are still appended")
 
 	// --check-only is a read-only diff against on-disk state; --fail-on-error

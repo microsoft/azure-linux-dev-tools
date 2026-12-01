@@ -368,10 +368,16 @@ was processed by rpmautospec.
 
 For an existing output whose spec has a line starting with `## RPMAUTOSPEC:`
 and containing `autorelease` on that same line, a `%autorelease` upstream spec
-with an unchanged version inherits its base from the committed rendered spec. The renderer expands the
-committed `Release:` with host `rpmspec`, using a temporary copy of the
-committed dist-git files, and uses its leading integer as `-b` (for example,
-`9.fc43` becomes `-b 9`).
+with an unchanged version first expands the committed `Release:` with host
+`rpmspec`, using a temporary copy of the committed dist-git files. Its leading
+integer is the current release, `C` (for example, `9.fc43` gives `C = 9`).
+Before publishing, render calculates the next release `N` in temporary filtered
+dist-git history with all `%autorelease` bases removed. It sets
+`-b max(1, C - N + 2)`, omitting `-b` when the result is one. Since `N` includes
+the upcoming render commit, this offsets the preceding history so that the
+migration commit produces at least `C + 1`, without double-counting that history.
+For example, `C = 9` and `N = 3` need `-b 8`, producing release `10`; `N = 10`
+already reaches release `10` and needs no base override.
 
 For an existing `%autorelease` spec without the legacy marker, rendering carries
 the committed `-b` value into the working spec **only when the version is
@@ -472,6 +478,21 @@ before committing.
 Rendering never prompts for a message and needs no editor or interactive terminal.
 
 Local components and autorelease specs skip `rpmdev-bumpspec` entirely.
+When an upstream autorelease render creates or changes the `changelog` file
+relative to committed output, it prepends the current release's entry using the
+same message-detection rules and upstream change lines described above.
+This covers initial rendering, migration from rpmautospec-processed output, and
+transitions from static releases that create a `changelog` file. Uncommitted
+component inputs or missing relevant commits therefore require `--commit-message`
+in these cases too. The entry uses the release calculated from the component's
+filtered dist-git history, without the `%dist` expansion, and the current Git
+author identity and date.
+rpmautospec treats the commit that last changed `changelog` as already covered
+by that file, so omitting the current entry would lose that commit's changelog.
+An unchanged committed `changelog` file is preserved byte-for-byte; rpmautospec
+generates later entries from subsequent commits. `--check-only` still stops
+before adding entries, and local components remain unchanged.
+
 For upstream non-autorelease specs, a temporary process-local RPM wrapper sets
 `_sourcedir` and `_specdir` to the spec's directory so sidecar macros resolve
 correctly. Rendering preserves your `HOME`, packager settings, locale, and

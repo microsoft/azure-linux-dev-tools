@@ -41,6 +41,9 @@ upstream.'. Changed output with no commit that changed the component, or
 uncommitted changes to the component's inputs, fail the render unless
 --commit-message is given. An unchanged render allowed by --no-change-rebuild
 uses 'No-change rebuild.'.
+When an upstream autorelease render creates or changes the 'changelog' file,
+prepend an entry for the current release using the same message rules.
+Unchanged changelog files are preserved so rpmautospec can generate later entries.
 Autorelease skips bumpspec. Rendering never prompts for a message.
 Before replacing existing lockless output, compare NEVRs using host rpmspec.
 Autorelease requires an equal or higher NEVR; non-autorelease requires a higher NEVR.
@@ -96,7 +99,7 @@ azldev component render [flags]
   -a, --all-components[=true|false]         Include all components
       --check-only[=true|false]             render to a staging area and compare against the existing on-disk output without modifying the output directory. Exits 0 when nothing would change and 1 when any component would drift. With -a + --clean-stale, also fails on orphan rendered-spec directories. Intended for CI gates.
       --clean-stale[=true|false]            prune rendered-spec directories that no longer correspond to a configured component (only with -a; requires -f with -o). Top-level non-component siblings are preserved.
-      --commit-message string               changelog text for lockless rpmdev-bumpspec release bumps, instead of text detected from project commits; upstream changes are still appended
+      --commit-message string               changelog text for lockless release entries, instead of text detected from project commits; upstream changes are still appended
   -p, --component stringArray               Component name pattern
   -g, --component-group stringArray         Component group name
       --fail-on-error[=true|false]          exit with error if any component fails to render (useful for CI)

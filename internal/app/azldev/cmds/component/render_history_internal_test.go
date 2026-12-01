@@ -7,16 +7,131 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/testutils"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const renderHistoryLogFormat = "--format=%T %an <%ae> %ad %cn <%ce> %cd %s"
+
+func TestRenderHistoryRepo_RenderedDist(t *testing.T) {
+	const (
+		queryBinary = "rpmspec"
+		distRelease = "9.fc43"
+	)
+
+	for _, testCase := range []struct {
+		name, release string
+		defines       []string
+	}{
+		{name: "build NEVR retains dist", release: distRelease},
+		{name: "changelog excludes dist", defines: []string{"dist %{nil}"}, release: "9"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			env := testutils.NewTestEnv(t)
+			env.CmdFactory.RegisterCommandInSearchPath("rpmautospec")
+			env.CmdFactory.RegisterCommandInSearchPath(queryBinary)
+			history := &renderHistoryRepo{env: env.Env, dir: "/history"}
+			queried := false
+			env.CmdFactory.RunAndGetOutputHandler = func(cmd *exec.Cmd) (string, error) {
+				if cmd.Args[0] != queryBinary {
+					return "prepared", nil
+				}
+
+				queried = true
+				release := distRelease
+
+				if index := slices.Index(cmd.Args, "dist %{nil}"); index >= 0 {
+					require.Positive(t, index)
+					assert.Equal(t, "--define", cmd.Args[index-1])
+
+					release = "9"
+				}
+
+				return "name=curl\nepoch=0\nversion=1\nrelease=" + release + "\n", nil
+			}
+
+			info, err := history.Rendered(testRenderStagingDir, "curl.spec", testCase.defines...)
+			require.NoError(t, err)
+			assert.True(t, queried)
+			assert.Equal(t, testCase.release, info.Version.Release())
+		})
+	}
+}
+
+func TestRenderHistoryRepo_RenderedWithoutBase(t *testing.T) {
+	env := testutils.NewTestEnv(t)
+
+	const (
+		filename    = "curl.spec"
+		queryBinary = "rpmspec"
+	)
+
+	content := withDevelSubpackage(renderTestSpec("1", "%autorelease -b 9 -e test", ""),
+		"7.static")
+	require.NoError(t, fileutils.WriteFile(env.FS(), testRenderStagingDir+"/"+filename,
+		[]byte(content), fileperms.PublicFile))
+	history := &renderHistoryRepo{env: env.Env, dir: "/history"}
+	env.CmdFactory.RegisterCommandInSearchPath("rpmautospec")
+	env.CmdFactory.RegisterCommandInSearchPath(queryBinary)
+
+	staged := false
+	env.CmdFactory.RunAndGetOutputHandler = func(cmd *exec.Cmd) (string, error) {
+		if cmd.Args[0] == "rpmautospec" {
+			return "", nil
+		}
+
+		if cmd.Args[0] == queryBinary {
+			return "name=curl\nepoch=0\nversion=1\nrelease=3\n", nil
+		}
+
+		switch cmd.Args[3] {
+		case "--work-tree=" + testRenderStagingDir, "update-ref", "read-tree", "clean":
+			return "", nil
+		case "write-tree":
+			return "prepared-tree", nil
+		case "-c":
+			assert.Contains(t, cmd.Args, "commit-tree")
+
+			return "prepared-commit", nil
+		case "hash-object":
+			rewritten, err := fileutils.ReadFile(env.FS(), cmd.Args[len(cmd.Args)-1])
+			require.NoError(t, err)
+			assert.Contains(t, string(rewritten), "Release: %autorelease -e test\n")
+			assert.Contains(t, string(rewritten), "Release: 7.static\n")
+			assert.NotContains(t, string(rewritten), "-b")
+
+			return "unbased-blob", nil
+		case "update-index":
+			assert.Equal(t, []string{
+				"git", "-C", "/history", "update-index",
+				"--cacheinfo", "100644", "unbased-blob", filename,
+			}, cmd.Args)
+
+			staged = true
+		default:
+			t.Fatalf("unexpected command: %v", cmd.Args)
+		}
+
+		return "", nil
+	}
+
+	info, err := history.RenderedWithoutBase(testRenderStagingDir, filename)
+	require.NoError(t, err)
+	assert.Equal(t, "3", info.Version.Release())
+	assert.True(t, staged)
+
+	original, err := fileutils.ReadFile(env.FS(), testRenderStagingDir+"/"+filename)
+	require.NoError(t, err)
+	assert.Equal(t, content, string(original), "release probing must not modify prepared output")
+}
 
 func runTestGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()

@@ -4,17 +4,136 @@
 package component
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/sources"
 	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/spec"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 )
+
+func normalizeProcessedAutoreleaseBase(
+	env *azldev.Env, path string, update *locklessRenderUpdate,
+) (err error) {
+	if env.DryRun() || !renderedAutoreleaseMarker.MatchString(update.history.spec) {
+		return nil
+	}
+
+	dir, filename := filepath.Dir(path), filepath.Base(path)
+
+	_, opened, err := openLocklessSpec(env, dir, strings.TrimSuffix(filename, ".spec"), spec.EditorLegacy)
+	if err != nil {
+		return err
+	}
+
+	version, err := opened.GetLastTag("", "Version")
+	if err != nil {
+		return fmt.Errorf("reading migration Version:\n%w", err)
+	}
+
+	changed, err := locklessVersionChanged(env, hostRenderProcessor{env: env}, dir, filename, version, update.history)
+	if err != nil || changed {
+		return err
+	}
+
+	release, err := opened.GetLastTag("", "Release")
+	if err != nil {
+		return fmt.Errorf("reading migration Release:\n%w", err)
+	}
+
+	history, err := openRenderNEVRHistory(env, filepath.Dir(dir), filepath.Join(update.repoRoot, update.path))
+	if err != nil {
+		return fmt.Errorf("reading autorelease migration history:\n%w", err)
+	}
+
+	defer func() { err = errors.Join(err, history.Remove()) }()
+
+	unbased, err := history.RenderedWithoutBase(dir, filename)
+	if err != nil {
+		return fmt.Errorf("calculating migration release without a base:\n%w", err)
+	}
+
+	base, err := migrationAutoreleaseBase(release, unbased.Version.Release())
+	if err != nil {
+		return err
+	}
+
+	content, err := fileutils.ReadFile(env.FS(), path)
+	if err != nil {
+		return fmt.Errorf("reading migration spec:\n%w", err)
+	}
+
+	content, err = rewriteRenderAutorelease(content, autoreleaseBaseUpdate(base, true))
+	if err != nil {
+		return err
+	}
+
+	if err := fileutils.WriteFile(env.FS(), path, content, fileperms.PublicFile); err != nil {
+		return fmt.Errorf("writing normalized autorelease base:\n%w", err)
+	}
+
+	return nil
+}
+
+func migrationAutoreleaseBase(release, unbased string) (string, error) {
+	// Preparation already expanded the committed Release and carried its
+	// leading integer into '-b'; a missing base represents one.
+	current := 1
+
+	if matches := renderedAutoreleaseBase.FindStringSubmatch(release); matches != nil {
+		_, value, err := parseAutoreleaseBase(matches[1])
+		if err != nil {
+			return "", err
+		}
+
+		current = value
+	}
+
+	_, calculated, err := parseAutoreleaseBase(renderedReleaseNumber.FindString(unbased))
+	if err != nil {
+		return "", err
+	}
+
+	// 'calculated' already includes the upcoming render commit. Leave that
+	// increment intact and offset only the history preceding it.
+	base := max(1, current-calculated+2) //nolint:mnd // One for the default base and one for the upcoming commit.
+
+	return strconv.Itoa(base), nil
+}
+
+func rewriteRenderAutorelease(content []byte, update releaseUpdate) ([]byte, error) {
+	opened, err := spec.OpenSpec(bytes.NewReader(content), spec.WithPreservedReleaseFormatting())
+	if err != nil {
+		return nil, fmt.Errorf("parsing autorelease spec:\n%w", err)
+	}
+
+	tags, err := singleReleaseTags(opened)
+	if err != nil {
+		return nil, err
+	}
+
+	for pkg, release := range tags {
+		if sources.ReleaseUsesAutorelease(release) {
+			if err := opened.UpdateExistingTagFunc(pkg, "Release", update); err != nil {
+				return nil, fmt.Errorf("updating autorelease base for %s:\n%w", describeReleasePackage(pkg), err)
+			}
+		}
+	}
+
+	var result bytes.Buffer
+	if err := opened.Serialize(&result); err != nil {
+		return nil, fmt.Errorf("serializing autorelease spec:\n%w", err)
+	}
+
+	return result.Bytes(), nil
+}
 
 var (
 	baseReleaseMacro   = regexp.MustCompile(`%(?:\{\??baserelease\}|baserelease\b)`)
