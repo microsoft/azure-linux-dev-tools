@@ -92,7 +92,12 @@ They exclude the TOML defining the local spec path, while retaining other TOML s
 They participate in unchanged-render checks.
 Lockless rendering never uses mock. Temporary NEVR validation may run host
 `rpmautospec process-distgit` against extracted history, without changing rendered output.
-RPM macros remain unexpanded in rendered output. Lockless rendering retains all prepared dist-git files except `.git`,
+RPM macros remain unexpanded in rendered output.
+When an upstream autorelease render creates or changes the `changelog` file,
+it prepends the current release's entry using `--commit-message` or the normal
+automatic message-detection rules. An unchanged committed `changelog` file is
+preserved; rpmautospec generates later entries from subsequent commits.
+Lockless rendering retains all prepared dist-git files except `.git`,
 without file filtering or `spectool` queries. Synthetic history
 and its legacy release adjustment are skipped during rendering.
 

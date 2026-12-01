@@ -82,6 +82,10 @@ First renders, `--check-only`, and dry runs skip this replacement-time check.
 It never uses mock. Temporary NEVR validation may run host
 `rpmautospec process-distgit` against extracted history, without changing rendered output.
 RPM macros remain unexpanded in rendered output.
+When an upstream autorelease render creates or changes the `changelog` file,
+it prepends the current release's entry using `--commit-message` or the normal
+automatic message-detection rules. An unchanged committed `changelog` file is
+preserved; rpmautospec generates later entries from subsequent commits.
 It retains all prepared dist-git files except `.git`, without file filtering or
 `spectool` queries, and replaces that component's output directory.
 Rendering never stages or commits; commit the rendered output yourself, because the

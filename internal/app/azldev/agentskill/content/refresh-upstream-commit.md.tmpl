@@ -159,8 +159,12 @@ probe is performed. An initial `%autorelease` render calculates its base release
 on the host. Initial autorelease handling does not depend on version changes.
 For an unchanged version with existing output
 marked by a line starting with `## RPMAUTOSPEC:` and containing `autorelease`,
-an `%autorelease` upstream spec inherits the leading integer of the committed,
-macro-expanded Release as `-b`. Expansion uses the committed files on the host.
+an `%autorelease` upstream spec initially carries the leading integer of the committed,
+macro-expanded Release, `C`. Expansion uses the committed files on the host.
+Before publishing, render calculates the next release `N` from temporary filtered
+dist-git history with autorelease bases removed. It sets `-b max(1, C - N + 2)`,
+omitting `-b` for one. `N` includes the upcoming render commit: this offsets only
+the preceding history, so the migration commit produces at least `C + 1`.
 Without that legacy marker, an existing `%autorelease` spec carries its
 base only when the version is unchanged. For unchanged versions, it carries the
 committed `-b` value into the working macro; an omitted `-b` stays omitted,
@@ -182,6 +186,14 @@ subjects of project commits since the last render that changed the component's
 `comp changed` inputs (oldest first), or `Initial import from upstream.` for a first
 render. Changed output with no such commit, or uncommitted changes to those inputs,
 fail the render even without `--fail-on-error`, leaving existing output untouched. An unchanged render with `--no-change-rebuild` uses `No-change rebuild.`.
+When an upstream autorelease render creates or changes the `changelog` file,
+it prepends the current release's entry using the same message-detection rules
+and upstream change lines. This includes initial renders and migration from
+rpmautospec-processed output. The release is calculated from filtered dist-git
+history; the entry uses the current Git author identity and date. rpmautospec
+treats the commit that changes `changelog` as already represented by that file.
+An unchanged committed `changelog` file is preserved byte-for-byte.
+`--check-only` stops before adding entries; local components remain unchanged.
 All prepared dist-git files except `.git` are retained,
 without file filtering or `spectool` queries. Synthetic history and its
 legacy release adjustment are skipped during lockless rendering.

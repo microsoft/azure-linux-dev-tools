@@ -250,7 +250,9 @@ func TestMoveRenderedOutput_LockModes(t *testing.T) {
 
 type fakeRenderNEVRHistory struct {
 	committed, rendered *rpm.SpecInfo
+	unbased             *rpm.SpecInfo
 	preparedDir         string
+	renderedDefines     []string
 	removed             bool
 }
 
@@ -262,10 +264,21 @@ func (h *fakeRenderNEVRHistory) Committed(string) (*rpm.SpecInfo, error) {
 	return h.committed, nil
 }
 
-func (h *fakeRenderNEVRHistory) Rendered(preparedDir, _ string) (*rpm.SpecInfo, error) {
+func (h *fakeRenderNEVRHistory) Rendered(preparedDir, _ string, defines ...string) (*rpm.SpecInfo, error) {
 	h.preparedDir = preparedDir
+	h.renderedDefines = defines
 
 	return h.rendered, nil
+}
+
+func (h *fakeRenderNEVRHistory) RenderedWithoutBase(preparedDir, _ string) (*rpm.SpecInfo, error) {
+	h.preparedDir = preparedDir
+
+	if h.unbased == nil {
+		return nil, errors.New("unexpected unbased release query")
+	}
+
+	return h.unbased, nil
 }
 
 func (h *fakeRenderNEVRHistory) Remove() error {

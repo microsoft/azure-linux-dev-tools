@@ -43,6 +43,7 @@ var errRenderNEVRValidation = errors.New("lockless render NEVR validation failed
 type locklessRenderUpdate struct {
 	repoRoot string
 	path     string
+	history  lastRender
 	changes  string
 	local    bool
 
@@ -133,6 +134,7 @@ func prepareLocklessRender(
 
 	update.name = comp.GetName()
 	update.lastCommit = history.commit
+	update.history = history
 
 	return update, history, nil
 }
@@ -1098,7 +1100,20 @@ func finishLocklessSpec(
 		return !changed, nil
 	}
 
-	bumped, err := bumpLocklessSpec(env, path, update)
+	autorelease, err := locklessSpecUsesAutorelease(env, path)
+	if err != nil {
+		return false, err
+	}
+
+	var bumped bool
+
+	if autorelease {
+		if err = normalizeProcessedAutoreleaseBase(env, path, update); err == nil {
+			bumped, err = finishAutoreleaseChangelog(env, path, update)
+		}
+	} else {
+		bumped, err = bumpLocklessSpec(env, path, update)
+	}
 
 	return !changed || bumped, err
 }
@@ -1256,14 +1271,21 @@ func renderSpecNeedsHistory(env *azldev.Env, path string) (bool, error) {
 	return sources.ReleaseUsesAutorelease(release), nil
 }
 
-func queryRenderSpecNEVR(env *azldev.Env, path, dir string) (*rpm.SpecInfo, error) {
+func queryRenderSpecNEVR(env *azldev.Env, path, dir string, defines ...string) (*rpm.SpecInfo, error) {
 	if err := prereqs.RequireExecutable(env, "rpmspec", nil); err != nil {
 		return nil, fmt.Errorf("lockless render NEVR validation requires 'rpmspec':\n%w", err)
 	}
 
-	raw := exec.CommandContext(env, "rpmspec", "-q", "--srpm",
-		"--define", "_sourcedir "+dir, "--define", "_specdir "+dir,
-		"--queryformat", rpm.SrpmQueryFormat, path)
+	args := []string{
+		"-q", "--srpm",
+		"--define", "_sourcedir " + dir, "--define", "_specdir " + dir,
+		"--queryformat", rpm.SrpmQueryFormat,
+	}
+	for _, define := range defines {
+		args = append(args, "--define", define)
+	}
+
+	raw := exec.CommandContext(env, "rpmspec", append(args, path)...)
 	raw.Dir = dir
 
 	var stderr bytes.Buffer

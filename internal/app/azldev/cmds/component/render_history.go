@@ -25,8 +25,11 @@ import (
 type renderNEVRHistory interface {
 	// Committed returns the NEVR of the committed rendered output.
 	Committed(filename string) (*rpm.SpecInfo, error)
-	// Rendered returns the NEVR the prepared output would have once committed.
-	Rendered(preparedDir, filename string) (*rpm.SpecInfo, error)
+	// Rendered returns the NEVR the prepared output would have once committed,
+	// with optional RPM macro definitions applied to the query.
+	Rendered(preparedDir, filename string, defines ...string) (*rpm.SpecInfo, error)
+	// RenderedWithoutBase returns the next render's NEVR with autorelease bases removed.
+	RenderedWithoutBase(preparedDir, filename string) (*rpm.SpecInfo, error)
 	Remove() error
 }
 
@@ -241,10 +244,26 @@ func (r *renderHistoryRepo) Committed(filename string) (*rpm.SpecInfo, error) {
 	return r.query(filename)
 }
 
-func (r *renderHistoryRepo) Rendered(preparedDir, filename string) (*rpm.SpecInfo, error) {
+func (r *renderHistoryRepo) Rendered(preparedDir, filename string, defines ...string) (*rpm.SpecInfo, error) {
+	return r.rendered(preparedDir, filename, false, defines...)
+}
+
+func (r *renderHistoryRepo) RenderedWithoutBase(preparedDir, filename string) (*rpm.SpecInfo, error) {
+	return r.rendered(preparedDir, filename, true)
+}
+
+func (r *renderHistoryRepo) rendered(
+	preparedDir, filename string, withoutBase bool, defines ...string,
+) (*rpm.SpecInfo, error) {
 	// Stage the prepared output (git skips its '.git') as the next render commit.
 	if _, err := r.git("--work-tree="+preparedDir, "add", "-A"); err != nil {
 		return nil, fmt.Errorf("staging prepared output:\n%w", err)
+	}
+
+	if withoutBase {
+		if err := r.stageWithoutAutoreleaseBase(preparedDir, filename); err != nil {
+			return nil, err
+		}
 	}
 
 	tree, err := r.git("write-tree")
@@ -281,11 +300,39 @@ func (r *renderHistoryRepo) Rendered(preparedDir, filename string) (*rpm.SpecInf
 		r.tip = commit
 	}
 
-	return r.query(filename)
+	return r.query(filename, defines...)
+}
+
+func (r *renderHistoryRepo) stageWithoutAutoreleaseBase(preparedDir, filename string) error {
+	content, err := fileutils.ReadFile(r.env.FS(), filepath.Join(preparedDir, filename))
+	if err != nil {
+		return fmt.Errorf("reading prepared spec without autorelease base:\n%w", err)
+	}
+
+	content, err = rewriteRenderAutorelease(content, stripAutoreleaseBase)
+	if err != nil {
+		return err
+	}
+
+	path := filepath.Join(r.dir, ".git", "azldev-unbased.spec")
+	if err := fileutils.WriteFile(r.env.FS(), path, content, fileperms.PublicFile); err != nil {
+		return fmt.Errorf("writing spec without autorelease base:\n%w", err)
+	}
+
+	blob, err := r.git("hash-object", "-w", "--", path)
+	if err != nil {
+		return fmt.Errorf("writing spec object without autorelease base:\n%w", err)
+	}
+
+	if _, err := r.git("update-index", "--cacheinfo", "100644", blob, filename); err != nil {
+		return fmt.Errorf("staging spec without autorelease base:\n%w", err)
+	}
+
+	return nil
 }
 
 // query checks out the history tip and resolves its spec as the mock rpmautospec plugin does.
-func (r *renderHistoryRepo) query(filename string) (*rpm.SpecInfo, error) {
+func (r *renderHistoryRepo) query(filename string, defines ...string) (*rpm.SpecInfo, error) {
 	// Rebuild the index so every file is written, not only those differing from staged stat data.
 	for _, args := range [][]string{
 		{"read-tree", "--empty"}, {"clean", "-q", "-f", "-d", "-x"}, {"read-tree", "--reset", "-u", r.tip},
@@ -317,7 +364,7 @@ func (r *renderHistoryRepo) query(filename string) (*rpm.SpecInfo, error) {
 		return nil, fmt.Errorf("processing %#q with rpmautospec (stderr: %#q):\n%w", filename, stderr.String(), err)
 	}
 
-	return queryRenderSpecNEVR(r.env, processed, r.dir)
+	return queryRenderSpecNEVR(r.env, processed, r.dir, defines...)
 }
 
 func (r *renderHistoryRepo) Remove() error {
