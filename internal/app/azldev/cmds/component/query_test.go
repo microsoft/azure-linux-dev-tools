@@ -172,9 +172,11 @@ func TestQueryComponents_LocklessCommittedDistGit(t *testing.T) {
 		name, failure string
 		mixed         bool
 		multiple      bool
+		buildMacros   bool
 	}{
 		{name: "lockless"},
-		{name: "mixed", mixed: true},
+		{name: "live build macros", buildMacros: true},
+		{name: "mixed", mixed: true, buildMacros: true},
 		{name: "multiple lockless components", multiple: true},
 		{name: "missing filter-repo", failure: distGitTestFilterRepo},
 		{name: "snapshot clone failure", failure: distGitTestClone},
@@ -197,6 +199,16 @@ func TestQueryComponents_LocklessCommittedDistGit(t *testing.T) {
 			env.Config.LocklessComponents = make(map[string]bool, len(names))
 			for _, name := range names {
 				env.Config.LocklessComponents[name] = true
+			}
+
+			if testCase.buildMacros {
+				cfg := env.Config.Components[testComponentName]
+				cfg.Build = projectconfig.ComponentBuildConfig{
+					With:    []string{"live-with"},
+					Without: []string{"live-without"},
+					Defines: map[string]string{"live_define": "1"},
+				}
+				env.Config.Components[testComponentName] = cfg
 			}
 
 			if testCase.mixed {
@@ -265,6 +277,19 @@ func TestQueryComponents_LocklessCommittedDistGit(t *testing.T) {
 					queried = true
 
 					assert.True(t, processed)
+
+					if testCase.buildMacros {
+						inputs, err := fileutils.ReadFile(env.FS(),
+							filepath.Join(filepath.Dir(filepath.Dir(fixture.cloneDir)), "inputs.json"))
+						require.NoError(t, err)
+
+						var queryInputs []map[string]any
+						require.NoError(t, json.Unmarshal(inputs, &queryInputs))
+						require.Len(t, queryInputs, 1)
+						assert.NotContains(t, queryInputs[0], "with", "use committed inline build macros")
+						assert.NotContains(t, queryInputs[0], "without", "use committed inline build macros")
+						assert.NotContains(t, queryInputs[0], "defines", "use committed inline build macros")
+					}
 
 					var records []map[string]any
 					for _, name := range names {

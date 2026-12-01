@@ -70,10 +70,8 @@ func queryLocklessComponents(
 		processInputs = append(processInputs, sources.ComponentInput{
 			Name: name, SpecFilename: specFilename, SkipSpectool: true,
 		})
-		cfg := comp.GetConfig()
 		queryInputs = append(queryInputs, sources.SpecQueryInput{
 			Name: name, SpecRelPath: filepath.ToSlash(filepath.Join(name, specFilename)),
-			With: cfg.Build.With, Without: cfg.Build.Without, Defines: cfg.Build.Defines,
 		})
 	}
 

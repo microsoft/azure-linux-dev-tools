@@ -108,6 +108,9 @@ only its own history and does not depend on host-only object paths.
 `component query` processes the temporary spec with rpmautospec in the project's
 Mock chroot, then reports its source NEVR, required files, and binary subpackages.
 The temporary query repositories are removed on success and failure.
+Like lockless builds, queries take build macros only from the committed spec,
+not live TOML `build.with`, `build.without`, or `build.defines` settings.
+Render and commit macro changes before querying.
 Locked queries continue to read working-tree rendered files, including uncommitted edits.
 
 `component build` fetches configured source files through the normal source manager,
