@@ -129,7 +129,9 @@ Existing output requires `--force`, which deletes it after preflight checks.
 
 For lockless components, `comp query` extracts committed rendered history into
 temporary dist-git repositories and processes it with rpmautospec in Mock before
-querying. Uncommitted rendered edits are ignored; locked queries still read the
+querying. Build macros come only from the committed spec, not live TOML settings;
+render and commit macro changes before querying. Uncommitted rendered edits are
+ignored; locked queries still read the
 working tree. Lockless `comp prepare-sources` writes directly to `--output-dir`
 using render-style preparation. Current TOML and file inputs use the working tree,
 including modified and untracked files. Release/changelog baselines use only

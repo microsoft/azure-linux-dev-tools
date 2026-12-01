@@ -240,6 +240,7 @@ func TestSkillsDocumentLocklessBuildAndQuery(t *testing.T) {
 		doc, err := catalog.SkillDocument("azldev", testParams())
 		require.NoError(t, err)
 		assert.Contains(t, doc, "`comp query` extracts committed rendered history")
+		assert.Contains(t, doc, "Build macros come only from the committed spec, not live TOML settings")
 		assert.Contains(t, doc, "Lockless `comp prepare-sources` writes directly to `--output-dir`")
 		assert.Contains(t, doc, "including modified and untracked files.")
 		assert.Contains(t, doc, "committed component dist-git files; edits in the existing dist-git directory are")
