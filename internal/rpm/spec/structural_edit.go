@@ -740,26 +740,31 @@ func (s *structuralSpec) HasSection(sectionName string) (bool, error) {
 }
 
 // AddPatchEntry registers a patch in the spec, either by appending to an existing %patchlist
-// section or by adding a new PatchN tag with the next available number. Returns an error
-// if the spec cannot be examined or updated.
-func (s *structuralSpec) AddPatchEntry(packageName, filename string) error {
+// section or by adding a new PatchN tag with the next available number. Returns the assigned
+// number, or -1 when appending to '%patchlist' or when the spec cannot be examined or updated.
+func (s *structuralSpec) AddPatchEntry(packageName, filename string) (int, error) {
 	slog.Debug("Adding patch entry to spec", "package", packageName, "filename", filename)
 
 	hasPatchlist, err := s.HasSection("%patchlist")
 	if err != nil {
-		return fmt.Errorf("failed to check for %%patchlist section:\n%w", err)
+		return -1, fmt.Errorf("failed to check for %%patchlist section:\n%w", err)
 	}
 
 	if hasPatchlist {
-		return s.AppendLinesToSection("%patchlist", "", []string{filename})
+		return -1, s.AppendLinesToSection("%patchlist", "", []string{filename})
 	}
 
 	highest, err := s.GetHighestPatchTagNumber()
 	if err != nil {
-		return fmt.Errorf("failed to scan for existing patch tags:\n%w", err)
+		return -1, fmt.Errorf("failed to scan for existing patch tags:\n%w", err)
 	}
 
-	return s.insertTagAfterFamily(packageName, fmt.Sprintf("Patch%d", highest+1), filename, false)
+	number := highest + 1
+	if err := s.insertTagAfterFamily(packageName, fmt.Sprintf("Patch%d", number), filename, false); err != nil {
+		return -1, err
+	}
+
+	return number, nil
 }
 
 // RemovePatchEntry removes all references to patches matching the given pattern from the spec.

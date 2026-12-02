@@ -6,6 +6,7 @@ package spec_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -2310,6 +2311,77 @@ func TestRemovePatchEntry(t *testing.T) {
 	}
 }
 
+func TestAddPatchEntryAssignedNumber(t *testing.T) {
+	tests := []struct {
+		name        string
+		lines       []string
+		packageName string
+		wantNumber  int
+		wantError   bool
+	}{
+		{
+			name:       "first patch is zero",
+			lines:      []string{"Name: example"},
+			wantNumber: 0,
+		},
+		{
+			name:       "uses highest number rather than patch count",
+			lines:      []string{"Name: example", "Patch12: last.patch", "Patch2: first.patch"},
+			wantNumber: 13,
+		},
+		{
+			name:       "patchlist has no explicitly assigned number",
+			lines:      []string{"Name: example", "Patch12: old.patch", "", "%patchlist", "existing.patch"},
+			wantNumber: -1,
+		},
+		{
+			name:        "failed registration has no assigned number",
+			lines:       []string{"Name: example", "Patch12: old.patch"},
+			packageName: "missing",
+			wantNumber:  -1,
+			wantError:   true,
+		},
+	}
+
+	for _, mode := range []spec.EditorMode{spec.EditorLegacy, spec.EditorStructural} {
+		t.Run(string(mode), func(t *testing.T) {
+			for _, testCase := range tests {
+				t.Run(testCase.name, func(t *testing.T) {
+					specFile, err := spec.OpenSpec(
+						strings.NewReader(strings.Join(testCase.lines, "\n")+"\n"), spec.WithEditor(mode))
+					require.NoError(t, err)
+
+					number, err := specFile.AddPatchEntry(testCase.packageName, "new.patch")
+					assert.Equal(t, testCase.wantNumber, number)
+
+					if testCase.wantError {
+						require.ErrorIs(t, err, spec.ErrSectionNotFound)
+
+						return
+					}
+
+					require.NoError(t, err)
+
+					var actual bytes.Buffer
+					require.NoError(t, specFile.Serialize(&actual))
+
+					if number < 0 {
+						assert.Contains(t, actual.String(), "%patchlist\nexisting.patch\nnew.patch")
+					} else {
+						value, err := specFile.GetTag("", fmt.Sprintf("Patch%d", number))
+						require.NoError(t, err)
+						assert.Equal(t, "new.patch", value)
+
+						nextNumber, err := specFile.AddPatchEntry("", "next.patch")
+						require.NoError(t, err)
+						assert.Equal(t, number+1, nextNumber)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestPatchlistEditsApplyToRepeatedSections(t *testing.T) {
 	input := `Name: example
 %if 0
@@ -2324,7 +2396,9 @@ old.patch
 	t.Run("add", func(t *testing.T) {
 		specFile, err := spec.OpenSpec(strings.NewReader(input), spec.WithEditor(spec.EditorStructural))
 		require.NoError(t, err)
-		require.NoError(t, specFile.AddPatchEntry("", "new.patch"))
+		number, err := specFile.AddPatchEntry("", "new.patch")
+		require.NoError(t, err)
+		assert.Equal(t, -1, number)
 
 		var actual bytes.Buffer
 		require.NoError(t, specFile.Serialize(&actual))

@@ -60,7 +60,7 @@ type specEditor interface {
 	SearchAndReplace(string, string, string, string) error
 	AddChangelogEntry(string, string, string, string, time.Time, []string) error
 	HasSection(string) (bool, error)
-	AddPatchEntry(string, string) error
+	AddPatchEntry(string, string) (int, error)
 	RemovePatchEntry(string) error
 	GetHighestPatchTagNumber() (int, error)
 	RemoveSection(string, string) error
@@ -238,10 +238,11 @@ func (s *Spec) HasSection(section string) (bool, error) {
 	return s.activeEditor().HasSection(section)
 }
 
-// AddPatchEntry registers a patch in the spec.
+// AddPatchEntry registers a patch in the spec and returns its assigned PatchN number.
+// It returns -1 when appending to '%patchlist' or when registration fails.
 //
 //nolint:wrapcheck // Preserve errors returned by the selected editor.
-func (s *Spec) AddPatchEntry(pkg, filename string) error {
+func (s *Spec) AddPatchEntry(pkg, filename string) (int, error) {
 	return s.activeEditor().AddPatchEntry(pkg, filename)
 }
 
