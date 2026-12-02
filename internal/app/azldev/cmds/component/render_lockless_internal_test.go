@@ -661,10 +661,20 @@ func TestPrepareLocklessSpec_ReleaseChangelogAndUpstreamChanges(t *testing.T) {
 		},
 		{
 			name: "initial autorelease", version: "2", release: "%autorelease -b 7",
-			wantRelease: "%autorelease -b 42", wantChanges: "Update curl to version 2", bootstrap: true,
+			wantRelease: "%autorelease -b 48", wantChanges: "Update curl to version 2", bootstrap: true,
 		},
 		{
-			name: "initial default base", version: "2", release: "%autorelease -b 7 -e test",
+			name: "initial prerelease base", version: "2", release: "%{autorelease -p -b30 -e rc1}",
+			wantRelease: "%{autorelease -p -b 39 -e rc1}", wantChanges: "Update curl to version 2",
+			bootstrap: true, base: "10\n",
+		},
+		{
+			name: "initial counter one preserves base", version: "2", release: "%autorelease -b=7 -p",
+			wantRelease: "%autorelease -b 7 -p", wantChanges: "Update curl to version 2",
+			bootstrap: true, base: "1\n",
+		},
+		{
+			name: "initial default base", version: "2", release: "%autorelease -b 1 -e test",
 			wantRelease: "%autorelease -e test", wantChanges: "Update curl to version 2",
 			bootstrap: true, base: "Calculated release number: 1\n",
 		},
@@ -813,11 +823,11 @@ func TestPrepareLocklessSpec_CommittedAutorelease(t *testing.T) {
 		},
 		{
 			name: "version change calculates upstream base", version: "2", upstreamChanged: true,
-			wantRelease: "%autorelease -b 42 -e test", wantCalls: []string{"release"},
+			wantRelease: "%autorelease -b 43 -e test", wantCalls: []string{"release"},
 		},
 		{
 			name: "version change without upstream changes", version: "2",
-			wantRelease: "%autorelease -b 42 -e test", wantCalls: []string{"release"},
+			wantRelease: "%autorelease -b 43 -e test", wantCalls: []string{"release"},
 		},
 		{
 			name: "default expanded base", version: "1",
@@ -975,12 +985,12 @@ func TestPrepareLocklessSpec_UnprocessedAutorelease(t *testing.T) {
 	}{
 		{
 			name: "changed version recalculates base", previous: "%autorelease -b 17",
-			working: "%autorelease -b 2 -e test", want: "%autorelease -b 42 -e test",
+			working: "%autorelease -b 2 -e test", want: "%autorelease -b 43 -e test",
 			newVersion: true,
 		},
 		{
 			name: "changed version omits default base", previous: "%autorelease -b 17",
-			working: "%autorelease -b 2 -e test", want: "%autorelease -e test",
+			working: "%autorelease -b 1 -e test", want: "%autorelease -e test",
 			newVersion: true, base: "Calculated release number: 1\n",
 		},
 		{
@@ -989,7 +999,7 @@ func TestPrepareLocklessSpec_UnprocessedAutorelease(t *testing.T) {
 		},
 		{
 			name: "changed version recalculates braced base", previous: "%{autorelease -b17}",
-			working: "%{autorelease -b 2 -e %{suffix}}", want: "%{autorelease -b 42 -e %{suffix}}",
+			working: "%{autorelease -b 2 -e %{suffix}}", want: "%{autorelease -b 43 -e %{suffix}}",
 			newVersion: true, noWorkingChangelog: true,
 		},
 		{
@@ -1019,7 +1029,7 @@ func TestPrepareLocklessSpec_UnprocessedAutorelease(t *testing.T) {
 		},
 		{
 			name: "changed version calculates base despite prior omission", previous: "%autorelease",
-			working: "%autorelease -b 2", want: "%autorelease -b 42",
+			working: "%autorelease -b 2", want: "%autorelease -b 43",
 			newVersion: true,
 		},
 		{
@@ -1029,7 +1039,7 @@ func TestPrepareLocklessSpec_UnprocessedAutorelease(t *testing.T) {
 		},
 		{
 			name: "changed version ignores old invalid base", previous: "%autorelease -b invalid",
-			working: "%autorelease -b 2", want: "%autorelease -b 42",
+			working: "%autorelease -b 2", want: "%autorelease -b 43",
 			newVersion: true,
 		},
 	} {
@@ -2149,6 +2159,15 @@ func TestPrepareLocklessSpec_ReleaseTagRule(t *testing.T) {
 			upstream: releaseTestSpec("1", "Release: %autorelease\n", autoreleaseSubpackages...),
 			want: map[string]string{
 				"": "%autorelease -b 42", "devel": "%autorelease -e devel -b 42", "curl-tools": "5.tools",
+			},
+		},
+		{
+			name: "initial autorelease preserves distinct bases",
+			upstream: releaseTestSpec("1", "Release: %autorelease -p -b 7\n",
+				releaseTestSubpackage("%package devel", "Release: %{autorelease -b 3 -e devel}"),
+				releaseTestSubpackage("%package -n curl-tools", "Release: 5.tools")),
+			want: map[string]string{
+				"": "%autorelease -p -b 48", "devel": "%{autorelease -b 44 -e devel}", "curl-tools": "5.tools",
 			},
 		},
 		{

@@ -155,8 +155,12 @@ the upstream `Release:` value. Missing or ambiguous definitions fail rendering.
 Otherwise, it copies the committed main `Release:` value. Each static subpackage
 `Release:` is carried from the committed subpackage of the same name, or keeps its
 upstream value when that subpackage has none. No temporary release-bump
-probe is performed. An initial `%autorelease` render calculates its base release
-on the host. Initial autorelease handling does not depend on version changes.
+probe is performed. An initial `%autorelease` render calculates the raw upstream
+counter `N` on the host using `rpmautospec calculate-release --number-only`.
+It sets each `%autorelease` tag's base independently to `N + B - 1`, where `B`
+is that tag's upstream `-b` value or one if omitted. Number-only output excludes
+the `-b` adjustment and `-p` prefix; preserve `-p` and the other macro arguments.
+Initial autorelease handling does not depend on version changes.
 For an unchanged version with existing output
 marked by a line starting with `## RPMAUTOSPEC:` and containing `autorelease`,
 an `%autorelease` upstream spec initially carries the leading integer of the committed,
@@ -174,10 +178,10 @@ base only when the version is unchanged. For unchanged versions, it carries the
 committed `-b` value into the working macro; an omitted `-b` stays omitted,
 removing any working base option rather than adding `-b 1`.
 An invalid numeric base fails release carryover, which requires no host release query.
-When the version changes, rendering calculates the upstream numeric base and sets `-b`,
+When the version changes, rendering uses the same per-tag `N + B - 1` calculation
 as for initial output. The committed changelog is still carried over, not regenerated.
-The resulting base applies to every `%autorelease` `Release:` tag, including
-subpackages; static subpackage values in an `%autorelease` spec stay as upstream.
+For unchanged versions, the carried base applies to every `%autorelease` `Release:`
+tag, including subpackages; static subpackage values in an `%autorelease` spec stay as upstream.
 
 A calculated base of `1` omits `-b`, removing any working base option while preserving
 other macro options. This includes legacy expansion. Unchanged-version modern output

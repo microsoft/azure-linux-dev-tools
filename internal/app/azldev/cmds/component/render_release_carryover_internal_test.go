@@ -304,7 +304,7 @@ func TestPrepareLocklessSpec_PreservesAutoreleaseSpacing(t *testing.T) {
 					require.NoError(t, err)
 					content, err := fileutils.ReadFile(env.TestFS, path)
 					require.NoError(t, err)
-					assert.Contains(t, string(content), "Release:"+spacing+"%autorelease -b 9 -e test\n")
+					assert.Contains(t, string(content), "Release:"+spacing+"%autorelease -b 10 -e test\n")
 				})
 			}
 		})
