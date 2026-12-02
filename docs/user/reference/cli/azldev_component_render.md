@@ -31,8 +31,9 @@ then amend overlay edits into the upstream HEAD (keeping its committer and date)
 prepare the changelog, then Release, from the post-overlay spec.
 Compare output; --no-change-rebuild permits unchanged upstream renders and records
 a timestamp only for autorelease components (upstream or local).
-Upstream non-autorelease specs use rpmdev-bumpspec -c with the changelog text
-from --commit-message, followed by one '- ' line per upstream change.
+Upstream non-autorelease specs use
+rpmdev-bumpspec --legacy-datestamp -c with the changelog text from
+--commit-message, followed by one '- ' line per upstream change.
 Without --commit-message, the text is detected from project commits since the
 component's last render commit: the subjects (oldest first) of commits that
 changed the component's 'comp changed' comparison inputs, stopping at a commit

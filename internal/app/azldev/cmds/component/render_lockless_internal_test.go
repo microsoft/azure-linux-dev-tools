@@ -764,7 +764,7 @@ func TestPrepareLocklessSpec_ReleaseChangelogAndUpstreamChanges(t *testing.T) {
 				called = true
 
 				assert.Equal(t, []string{
-					"rpmdev-bumpspec", "-c", locklessBumpspecComment("", testCase.wantChanges), path,
+					"rpmdev-bumpspec", "-c", locklessBumpspecComment("", testCase.wantChanges), "--legacy-datestamp", path,
 				}, cmd.Args)
 
 				return nil
@@ -2016,7 +2016,7 @@ func TestBumpLocklessSpec_ProcessLocalRPMContext(t *testing.T) {
 
 			env.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
 				assert.Equal(t, []string{
-					"rpmdev-bumpspec", "-c", "temporary commit message\n- abc123 Fix upstream", path,
+					"rpmdev-bumpspec", "-c", "temporary commit message\n- abc123 Fix upstream", "--legacy-datestamp", path,
 				}, cmd.Args)
 				assert.Equal(t, filepath.Dir(path), cmd.Dir)
 				wrapperDir = filepath.SplitList(renderCommandEnvValue(cmd.Env, "PATH"))[0]

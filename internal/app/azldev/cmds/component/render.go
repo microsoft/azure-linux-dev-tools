@@ -54,8 +54,9 @@ Unchanged local non-autorelease components must manually update Release and chan
 Local autorelease components can use --no-change-rebuild to record a timestamp.
 Output must be inside the project repository.`
 
-const renderMessageHelp = `Upstream non-autorelease specs use rpmdev-bumpspec -c with the changelog text
-from --commit-message, followed by one '- ' line per upstream change.
+const renderMessageHelp = `Upstream non-autorelease specs use
+rpmdev-bumpspec --legacy-datestamp -c with the changelog text from
+--commit-message, followed by one '- ' line per upstream change.
 Without --commit-message, the text is detected from project commits since the
 component's last render commit: the subjects (oldest first) of commits that
 changed the component's 'comp changed' comparison inputs, stopping at a commit

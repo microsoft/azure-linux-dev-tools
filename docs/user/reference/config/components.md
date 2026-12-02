@@ -161,11 +161,15 @@ uses the existing fixed changelog metadata and requires `rpmdev-bumpspec`,
 explicitly selected for this transactional strategy. `%autorelease` behavior is unchanged.
 
 **Exception:** Rendering a lockless upstream component with a non-autorelease
-Release invokes host `rpmdev-bumpspec -c` without requiring the flag.
+Release invokes host `rpmdev-bumpspec --legacy-datestamp -c` without requiring the flag.
 Autorelease renders skip bumpspec. See the
 [lockless rendering workflow](../../how-to/preview-without-lockfile.md#render-and-commit-a-component)
 for release/changelog carryover. Render never commits output; commit the
 rendered files yourself.
+
+Only the lockless render command adds `--legacy-datestamp` to preserve the
+traditional `Day Mon DD YYYY` changelog date format. Lock-file-based operations
+retain their existing bumpspec command and fixed date.
 
 Lockless builds instead use committed rendered dist-git history and Mock's
 rpmautospec plugin; they reject `--rpmdev-bumpspec` and `--without-git`.

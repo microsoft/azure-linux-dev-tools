@@ -1556,7 +1556,7 @@ func runLocklessBumpspec(
 	env *azldev.Env, path string, update *locklessRenderUpdate, before []byte,
 ) (changed bool, err error) {
 	raw := exec.CommandContext(env, sources.RPMDevBumpspecBinary, "-c",
-		locklessBumpspecComment(update.message, update.changes), path)
+		locklessBumpspecComment(update.message, update.changes), "--legacy-datestamp", path)
 	raw.Dir = filepath.Dir(path)
 
 	wrapperDir, err := prepareRenderBumpspecEnvironment(env, raw, path)
