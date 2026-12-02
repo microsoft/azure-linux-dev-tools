@@ -79,7 +79,7 @@ First renders, `--check-only`, and dry runs skip this replacement-time check.
 It replaces the component output directory.
 Rendering never stages or commits; commit the rendered output yourself, because the
 next render's baseline reflects only committed output.
-For upstream non-autorelease specs, `rpmdev-bumpspec -c` receives the
+For upstream non-autorelease specs, `rpmdev-bumpspec --legacy-datestamp -c` receives the
 `--commit-message` text (default: detected from project commits), followed by one `- `-prefixed line per upstream change.
 Autorelease skips `rpmdev-bumpspec`. Rendering never prompts for a message. Without `--commit-message`, the text is the
 subjects of project commits since the last render that changed the component's

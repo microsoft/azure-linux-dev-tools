@@ -104,7 +104,7 @@ It reads history from `project.rendered-specs-dir`, not
 after successful preparation, preserving it on failure.
 It supports `--skip-overlays`, `--skip-sources`, and `--allow-no-hashes`.
 The lockless upstream render workflow always runs
-host `rpmdev-bumpspec -c` only for non-autorelease specs, with the
+host `rpmdev-bumpspec --legacy-datestamp -c` only for non-autorelease specs, with the
 `--commit-message` text (default: detected from project commits) followed by one
 `- `-prefixed line per upstream change.
 It never prompts and never stages or commits; commit the rendered output yourself.

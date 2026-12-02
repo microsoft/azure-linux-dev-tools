@@ -203,7 +203,7 @@ validation, use output committed at `HEAD`. Never use staged, unstaged, or
 untracked rendered files as the previous lockless output. Locked renders retain
 working-tree comparisons, including failure-marker checks and orphan cleanup.
 
-The final host `rpmdev-bumpspec -c` comment is the `--commit-message` text
+The final host `rpmdev-bumpspec --legacy-datestamp -c` comment is the `--commit-message` text
 (default: detected from project commits), followed by one `- `-prefixed line per upstream change. Autorelease skips
 `rpmdev-bumpspec`. Rendering never prompts for a message. Without `--commit-message`, the text is the
 subjects of project commits since the last render that changed the component's

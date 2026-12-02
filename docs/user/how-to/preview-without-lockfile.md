@@ -467,7 +467,9 @@ The root marker is ignored in both the working upstream checkout and existing
 output, even if its contents differ. Nested files with the same name are compared.
 
 Changed renders, or explicitly requested no-change rebuilds, then invoke host
-`rpmdev-bumpspec -c` **only for upstream non-autorelease specs**. The changelog
+`rpmdev-bumpspec --legacy-datestamp -c` **only for upstream non-autorelease specs**.
+The legacy datestamp option preserves traditional RPM changelog dates.
+The changelog
 text is the `--commit-message` value, followed by one line per upstream change
 prefixed with `- `:
 
