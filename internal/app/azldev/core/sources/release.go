@@ -104,7 +104,7 @@ func (p *sourcePreparerImpl) tryBumpRelease(
 ) error {
 	switch p.releaseStrategy {
 	case releaseStrategyLegacy:
-		return p.tryBumpStaticRelease(component, sourcesDirPath, len(changes))
+		return p.tryBumpStaticRelease(ctx, component, sourcesDirPath, len(changes))
 	case releaseStrategyRPMDevBumpspec:
 		return p.tryBumpRPMDevBumpspec(ctx, component, sourcesDirPath, changes)
 	default:
@@ -121,6 +121,7 @@ func (p *sourcePreparerImpl) tryBumpRelease(
 //   - "auto":        auto-detects from the spec's Release tag value; skips if
 //     %autorelease is found, otherwise bumps the static integer.
 func (p *sourcePreparerImpl) tryBumpStaticRelease(
+	ctx context.Context,
 	component components.Component,
 	sourcesDirPath string,
 	commitCount int,
@@ -141,10 +142,10 @@ func (p *sourcePreparerImpl) tryBumpStaticRelease(
 		return nil
 
 	case projectconfig.ReleaseCalculationStatic:
-		return p.readAndBumpRelease(component, sourcesDirPath, commitCount, true)
+		return p.readAndBumpRelease(ctx, component, sourcesDirPath, commitCount, true)
 
 	case projectconfig.ReleaseCalculationAuto:
-		return p.readAndBumpRelease(component, sourcesDirPath, commitCount, false)
+		return p.readAndBumpRelease(ctx, component, sourcesDirPath, commitCount, false)
 
 	default:
 		return fmt.Errorf("component %#q has unknown release calculation mode %#q",
@@ -157,6 +158,7 @@ func (p *sourcePreparerImpl) tryBumpStaticRelease(
 // produces an error telling the user to switch to 'release.calculation = "autorelease"'.
 // When false (auto mode), specs using %autorelease are silently skipped.
 func (p *sourcePreparerImpl) readAndBumpRelease(
+	ctx context.Context,
 	component components.Component,
 	sourcesDirPath string,
 	commitCount int,
@@ -173,7 +175,12 @@ func (p *sourcePreparerImpl) readAndBumpRelease(
 			component.GetName(), err)
 	}
 
-	if ReleaseUsesAutorelease(releaseValue) {
+	autorelease, err := p.usesAutorelease(ctx, specPath, releaseValue)
+	if err != nil {
+		return err
+	}
+
+	if autorelease {
 		if requireStaticRelease {
 			return fmt.Errorf(
 				"component %#q has 'release.calculation = \"static\"' but its Release tag "+
@@ -247,7 +254,12 @@ func (p *sourcePreparerImpl) tryBumpRPMDevBumpspec(
 		return fmt.Errorf("failed to read Release tag for component %#q:\n%w", component.GetName(), err)
 	}
 
-	if ReleaseUsesAutorelease(releaseValue) {
+	autorelease, err := p.usesAutorelease(ctx, specPath, releaseValue)
+	if err != nil {
+		return err
+	}
+
+	if autorelease {
 		if calc == projectconfig.ReleaseCalculationStatic {
 			return fmt.Errorf("component %#q has 'release.calculation = \"static\"' but its Release tag uses %%autorelease; "+
 				"set 'release.calculation = \"autorelease\"' instead", component.GetName())

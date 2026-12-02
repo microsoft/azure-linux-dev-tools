@@ -50,6 +50,37 @@ func renderTestSpec(version, release, changelog string) string {
 		"\n%%description\nTest\n\n%%changelog\n%s", version, release, changelog)
 }
 
+func stubRenderAutoreleaseDetection(t *testing.T, env *testutils.TestEnv) {
+	t.Helper()
+
+	env.CmdFactory.RegisterCommandInSearchPath("rpmspec")
+	original := env.CmdFactory.RunAndGetOutputHandler
+	env.CmdFactory.RunAndGetOutputHandler = func(cmd *exec.Cmd) (string, error) {
+		for _, arg := range cmd.Args {
+			if marker, found := strings.CutPrefix(arg, "autorelease(e:s:pb:n) "); found {
+				release, err := sources.GetReleaseTagValue(env.FS(), filepath.Join(cmd.Dir, cmd.Args[len(cmd.Args)-1]))
+				if err != nil {
+					return "", err
+				}
+
+				if sources.ReleaseUsesAutorelease(release) {
+					return "azldev_release=" + marker + "\n", nil
+				}
+
+				return "azldev_release=1\n", nil
+			}
+		}
+
+		if original != nil {
+			return original(cmd)
+		}
+
+		t.Fatalf("unexpected command: %v", cmd.Args)
+
+		return "", nil
+	}
+}
+
 // setRenderWorkingPin configures the working (uncommitted) upstream pin and
 // dist-git branch for 'curl'; an empty commit leaves the component unpinned.
 func setRenderWorkingPin(env *testutils.TestEnv, commit, branch string) {
@@ -572,6 +603,20 @@ type renderAutospecStub struct {
 	onUpstreamQuery func(call string)
 }
 
+func (s *renderAutospecStub) UsesAutorelease(ctx context.Context, dir, filename string) (bool, error) {
+	factory, ok := ctx.(opctx.FileSystemFactory)
+	if !ok {
+		return false, errors.New("test autorelease detection requires a filesystem")
+	}
+
+	release, err := sources.GetReleaseTagValue(factory.FS(), filepath.Join(dir, filename))
+	if err != nil {
+		return false, err
+	}
+
+	return sources.ReleaseUsesAutorelease(release), nil
+}
+
 func (s *renderAutospecStub) GenerateChangelog(_ context.Context, _, _ string) (string, error) {
 	s.calls = append(s.calls, "changelog")
 	if s.onUpstreamQuery != nil {
@@ -743,6 +788,7 @@ func TestPrepareLocklessSpec_ReleaseChangelogAndUpstreamChanges(t *testing.T) {
 				assert.True(t, strings.HasSuffix(string(prepared), "* Upstream\n- New entry\n"))
 			}
 
+			stubRenderAutoreleaseDetection(t, env)
 			_, err = bumpLocklessSpec(env.Env, path, update)
 			require.NoError(t, err)
 			assert.Equal(t, !sources.ReleaseUsesAutorelease(testCase.wantRelease), called)
@@ -891,6 +937,7 @@ func TestPrepareLocklessSpec_CommittedAutorelease(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, carriedAutoreleaseChangelog, string(content))
 
+			stubRenderAutoreleaseDetection(t, env)
 			_, err = bumpLocklessSpec(env.Env, "/working/curl.spec", update)
 			require.NoError(t, err)
 			assert.False(t, bumped)
@@ -1240,7 +1287,9 @@ func TestLocklessRenderRelease_StaticHistoryWithoutAutoreleaseMarker(t *testing.
 		env := testutils.NewTestEnv(t)
 		stub := &renderAutospecStub{}
 		history := lastRender{spec: testCase.header + renderTestSpec("1", "9", "old\n")}
-		update, err := locklessRenderRelease(env.Env, stub, "/working", "curl.spec", testCase.release, history, false)
+		history.autorelease = true
+		update, err := locklessRenderRelease(env.Env, stub, "/working", "curl.spec",
+			sources.ReleaseUsesAutorelease(testCase.release), history, false)
 		require.NoError(t, err)
 		got, err := update(testCase.release)
 		require.NoError(t, err)
@@ -1457,6 +1506,8 @@ func TestFinishLocalLocklessSpec_DoesNotBump(t *testing.T) {
 				return nil
 			}
 
+			stubRenderAutoreleaseDetection(t, env)
+
 			changed, err := finishLocklessSpec(env.Env, path, &locklessRenderUpdate{local: true},
 				testCase.changed, testCase.rebuild)
 			if testCase.wantError != nil {
@@ -1630,6 +1681,8 @@ upstream-commit = "aaaaaaa"
 					[]byte(strings.Replace(string(content), releaseTag+wantRelease+"\n",
 						releaseTag+wantBumped+"\n", 1)), fileperms.PublicFile)
 			}
+			stubRenderAutoreleaseDetection(t, env)
+
 			results := make([]*RenderResult, 1)
 			prepared := parallelPrepare(env.Env, nil, []components.Component{comp}, "/staging", &RenderOptions{
 				OutputDir:     "/project/SPECS",
@@ -1851,6 +1904,7 @@ func TestFinishLocklessSpec_TimestampFailures(t *testing.T) {
 				return "2026-11-04T22:53:27+00:00\n", nil
 			}
 
+			stubRenderAutoreleaseDetection(t, env)
 			changed, err := finishLocklessSpec(env.Env, path, &locklessRenderUpdate{}, false, true)
 			require.ErrorContains(t, err, testCase.want)
 			assert.False(t, changed)
@@ -1883,6 +1937,7 @@ func TestBumpLocklessSpec_Failures(t *testing.T) {
 
 				return errors.New("invalid spec")
 			}
+			stubRenderAutoreleaseDetection(t, env)
 			_, err := bumpLocklessSpec(env.Env, "/working/curl.spec", &locklessRenderUpdate{})
 
 			assert.Equal(t, available, called)
@@ -1923,6 +1978,7 @@ func TestBumpLocklessSpec_IgnoresChangelogReleaseLines(t *testing.T) {
 				return nil
 			}
 
+			stubRenderAutoreleaseDetection(t, env)
 			changed, err := bumpLocklessSpec(env.Env, path, &locklessRenderUpdate{})
 
 			result, readErr := fileutils.ReadFile(env.TestFS, path)
@@ -1982,6 +2038,8 @@ func TestBumpLocklessSpec_ProcessLocalRPMContext(t *testing.T) {
 
 				return fileutils.WriteFile(env.TestFS, path, []byte(after), fileperms.PublicFile)
 			}
+
+			stubRenderAutoreleaseDetection(t, env)
 
 			changed, err := bumpLocklessSpec(env.Env, path, &locklessRenderUpdate{changes: "abc123 Fix upstream"})
 			if fail {
@@ -2081,6 +2139,7 @@ func TestBumpLocklessSpec_WrapperFilesystemFailures(t *testing.T) {
 					[]byte(renderTestSpec("1", "2", "")), fileperms.PublicFile)
 			}
 
+			stubRenderAutoreleaseDetection(t, env)
 			_, err := bumpLocklessSpec(env.Env, path, &locklessRenderUpdate{})
 			require.ErrorContains(t, err, "injected wrapper "+failure+" failure")
 			assert.Equal(t, failure == renderTestWrapperCleanupFailure, called)

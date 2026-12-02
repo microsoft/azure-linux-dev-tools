@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
@@ -17,6 +18,15 @@ import (
 
 type hostRenderProcessor struct {
 	env *azldev.Env
+}
+
+func (p hostRenderProcessor) UsesAutorelease(ctx context.Context, dir, filename string) (bool, error) {
+	uses, err := sources.SpecFileUsesAutorelease(ctx, p.env, filepath.Join(dir, filename))
+	if err != nil {
+		return false, fmt.Errorf("detecting lockless autorelease:\n%w", err)
+	}
+
+	return uses, nil
 }
 
 func (p hostRenderProcessor) GenerateChangelog(ctx context.Context, dir, filename string) (string, error) {

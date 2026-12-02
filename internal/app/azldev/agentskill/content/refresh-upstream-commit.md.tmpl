@@ -131,6 +131,12 @@ file is left as-is. Modern autorelease output
 replaces the working `changelog` with the committed file byte-for-byte.
 A missing committed `changelog` fails rendering.
 
+Lockless autorelease detection uses RPM's expanded source-package `Release`
+with a temporary `%autorelease` marker, following rpmautospec's parser approach.
+Active aliases and conditionals count; comments, unused definitions, and inactive
+branches do not. Detection does not rewrite aliases or change `-b` handling.
+Locked components retain their existing Release-tag checks.
+
 After overlays, the spec must have exactly one `Release:` tag in its main package
 and at most one per subpackage. Tags inside `%if` conditionals count;
 commented-out lines do not. Otherwise rendering fails, naming the package and
@@ -142,7 +148,7 @@ macros, both are expanded with host `rpmspec` in their own spec context, so a
 changed macro definition counts as a version change.
 Static release carryover runs only when committed output exists and the version
 is unchanged. Otherwise the release comes only from upstream: committed
-`Release:` tags are neither read nor validated, the working static release and
+`Release:` values are not carried over or checked for duplicate tags, the working static release and
 `baserelease` definition are unchanged, and `%autorelease` tags get the base
 calculated from the upstream checkout, even for rpmautospec-processed output.
 There is no later restoration of the original upstream release.

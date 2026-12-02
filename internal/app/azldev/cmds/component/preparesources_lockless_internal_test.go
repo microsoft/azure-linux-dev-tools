@@ -31,6 +31,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+//nolint:maintidx // Table covers the complete preparation workflow and its failure boundaries.
 func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 	const autorelease = "%autorelease"
 
@@ -182,6 +183,7 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 			const output = "/external/output"
 			require.NoError(t, fileutils.WriteFile(env.FS(), filepath.Join(output, "keep"),
 				[]byte("original output"), fileperms.PublicFile))
+			stubRenderAutoreleaseDetection(t, env)
 			err := PrepareComponentSources(env.Env, &PrepareSourcesOptions{
 				ComponentFilter: components.ComponentFilter{ComponentNamePatterns: []string{"curl"}},
 				OutputDir:       output, Force: true,
@@ -395,6 +397,7 @@ func TestLocklessPrepareSourcesUsesWorkingInputs(t *testing.T) {
 				return sources.NewPreparer(manager, fs, events, dry, options...)
 			}
 
+			stubRenderAutoreleaseDetection(t, env)
 			require.NoError(t, PrepareComponentSources(env.Env, &PrepareSourcesOptions{
 				ComponentFilter: components.ComponentFilter{ComponentNamePatterns: []string{"curl"}},
 				OutputDir:       "/external/output",

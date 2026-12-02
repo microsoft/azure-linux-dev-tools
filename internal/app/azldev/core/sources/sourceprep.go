@@ -60,6 +60,12 @@ type SourcePreparer interface {
 // PreparerOption is a functional option for configuring a [SourcePreparer].
 type PreparerOption func(*sourcePreparerImpl)
 
+// WithAutoreleaseDetection supplies the host RPM context used to detect
+// autorelease in lockless specs. Locked components retain Release-tag checks.
+func WithAutoreleaseDetection(ctx opctx.Ctx) PreparerOption {
+	return func(p *sourcePreparerImpl) { p.autoreleaseCtx = ctx }
+}
+
 // WithGitRepo returns a [PreparerOption] that enables dist-git repository
 // creation during source preparation. When set, the upstream .git directory
 // is preserved and synthetic commit history is generated on top of it. This
@@ -278,6 +284,7 @@ type sourcePreparerImpl struct {
 	// %fedora_upstream_release. Nil disables autorelease resolution (the release
 	// macro is skipped for such specs). Set via [WithMockProcessor] or [WithAutoreleaseResolver].
 	autoreleaseResolver AutoreleaseResolver
+	autoreleaseCtx      opctx.Ctx
 
 	releaseStrategy    releaseStrategy
 	bumpspecCtx        opctx.Ctx

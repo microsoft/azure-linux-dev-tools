@@ -168,6 +168,8 @@ func TestRenderComparisonUsesLockModeBaseline(t *testing.T) {
 					return "name=curl\nepoch=0\nversion=" + version + "\nrelease=" + release + "\n", nil
 				}
 
+				stubRenderAutoreleaseDetection(t, env)
+
 				mockResults := map[string]*sources.ComponentMockResult{"curl": {}}
 
 				for _, checkOnly := range []bool{true, false} {

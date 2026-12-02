@@ -171,7 +171,15 @@ func (p *sourcePreparerImpl) resolveUpstreamRelease(
 		return ""
 	}
 
-	if !ReleaseUsesAutorelease(release) {
+	autorelease, err := p.usesAutorelease(ctx, specPath, release)
+	if err != nil {
+		slog.Warn("Skipping upstream release provenance; failed to detect autorelease",
+			"component", componentName, "error", err)
+
+		return ""
+	}
+
+	if !autorelease {
 		return replaceDistTag(release, p.upstreamDistTag)
 	}
 

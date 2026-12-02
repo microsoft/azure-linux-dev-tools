@@ -196,7 +196,7 @@ func diffSourcesPreparerOptions(
 	// preserve 'Release' formatting; show the same spec edits here. No dist-git
 	// is created, so no synthetic history is generated.
 	if env.ComponentWithoutLockfile(componentName) {
-		preparerOpts = append(preparerOpts, sources.WithoutLockfileHistory())
+		preparerOpts = append(preparerOpts, sources.WithoutLockfileHistory(), sources.WithAutoreleaseDetection(env))
 	}
 
 	return preparerOpts

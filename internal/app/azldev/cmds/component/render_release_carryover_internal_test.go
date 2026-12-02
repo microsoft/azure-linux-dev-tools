@@ -151,6 +151,7 @@ func TestPrepareLocklessSpec_AutoreleaseToStatic(t *testing.T) {
 
 						return nil
 					}
+					stubRenderAutoreleaseDetection(t, env)
 					_, err = bumpLocklessSpec(env.Env, path, &locklessRenderUpdate{})
 					require.NoError(t, err)
 					assert.True(t, bumped)
@@ -271,6 +272,7 @@ func TestPrepareLocklessSpec_CarriesBaseRelease(t *testing.T) {
 					require.NoError(t, err)
 					assert.Zero(t, calls)
 
+					stubRenderAutoreleaseDetection(t, env)
 					_, err = bumpLocklessSpec(env.Env, path, update)
 					require.NoError(t, err)
 					assert.Equal(t, 1, calls)

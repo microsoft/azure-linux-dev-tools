@@ -68,9 +68,11 @@ type lastRender struct {
 	current        string
 	previousBranch string
 	currentBranch  string
+	autorelease    bool
 }
 
 type renderAutorelease interface {
+	UsesAutorelease(ctx context.Context, dir, filename string) (bool, error)
 	GenerateChangelog(ctx context.Context, dir, filename string) (string, error)
 	CalculateBaseRelease(ctx context.Context, dir, filename string) (string, error)
 	CalculateRelease(ctx context.Context, dir, filename string) (string, error)
@@ -449,7 +451,10 @@ func prepareLocklessSpec(
 		return fmt.Errorf("checking upstream 'Release' tags:\n%w", err)
 	}
 
-	original := upstream[""]
+	autorelease, err := autospec.UsesAutorelease(env, dir, filepath.Base(path))
+	if err != nil {
+		return fmt.Errorf("detecting upstream autorelease:\n%w", err)
+	}
 
 	version, err := opened.GetLastTag("", "Version")
 	if err != nil {
@@ -461,20 +466,18 @@ func prepareLocklessSpec(
 		return err
 	}
 
-	// A changed version takes its Release only from upstream, so the committed
-	// Release tags are neither read nor validated.
-	if !versionChanged {
-		if _, err := committedReleaseTags(history, editor); err != nil {
-			return err
-		}
-	}
-
-	history, err = staticRenderHistory(env, autospec, dir, name, original, history, versionChanged, editor)
+	history.autorelease, err = detectCommittedAutorelease(
+		env, autospec, dir, filepath.Base(path), history, versionChanged, editor)
 	if err != nil {
 		return err
 	}
 
-	queried, err := queryLocklessSpec(env, autospec, dir, filepath.Base(path), original, history, versionChanged)
+	history, err = staticRenderHistory(env, autospec, dir, name, autorelease, history, versionChanged, editor)
+	if err != nil {
+		return err
+	}
+
+	queried, err := queryLocklessSpec(env, autospec, dir, filepath.Base(path), autorelease, history, versionChanged)
 	if err != nil {
 		return err
 	}
@@ -483,12 +486,12 @@ func prepareLocklessSpec(
 		return err
 	}
 
-	opened, err = carryLocklessInlineChangelog(opened, history.spec, original, editor)
+	opened, err = carryLocklessInlineChangelog(opened, history.spec, autorelease, editor)
 	if err != nil {
 		return err
 	}
 
-	err = prepareLocklessRelease(env, opened, upstream, queried.update, history, versionChanged, editor)
+	err = prepareLocklessRelease(env, opened, upstream, queried.update, history, autorelease, versionChanged, editor)
 	if err != nil {
 		return err
 	}
@@ -518,7 +521,7 @@ type locklessSpecQueries struct {
 // rpmautospec against the upstream checkout itself; those queries run with
 // overlay edits temporarily amended into its HEAD (see [withAmendedUpstream]).
 func queryLocklessSpec(
-	env *azldev.Env, autospec renderAutorelease, dir, filename, release string, history lastRender,
+	env *azldev.Env, autospec renderAutorelease, dir, filename string, autorelease bool, history lastRender,
 	versionChanged bool,
 ) (locklessSpecQueries, error) {
 	var queried locklessSpecQueries
@@ -526,17 +529,17 @@ func queryLocklessSpec(
 	query := func() error {
 		var err error
 
-		queried.changelog, queried.hasChangelog, err = locklessChangelog(env, autospec, dir, filename, release, history)
+		queried.changelog, queried.hasChangelog, err = locklessChangelog(env, autospec, dir, filename, autorelease, history)
 		if err != nil {
 			return err
 		}
 
-		queried.update, err = locklessRenderRelease(env, autospec, dir, filename, release, history, versionChanged)
+		queried.update, err = locklessRenderRelease(env, autospec, dir, filename, autorelease, history, versionChanged)
 
 		return err
 	}
 
-	if sources.ReleaseUsesAutorelease(release) && versionChanged {
+	if autorelease && versionChanged {
 		return queried, withAmendedUpstream(env, dir, query)
 	}
 
@@ -562,9 +565,9 @@ func (q locklessSpecQueries) writeChangelog(env *azldev.Env, dir string) error {
 // tags are carried from the committed render only when the version is unchanged.
 func prepareLocklessRelease(
 	env *azldev.Env, opened *spec.Spec, upstream releaseTags, update releaseUpdate, history lastRender,
-	versionChanged bool, editor spec.EditorMode,
+	autorelease, versionChanged bool, editor spec.EditorMode,
 ) error {
-	if !sources.ReleaseUsesAutorelease(upstream[""]) {
+	if !autorelease {
 		if versionChanged {
 			return nil
 		}
@@ -582,9 +585,9 @@ func prepareLocklessRelease(
 }
 
 func carryLocklessInlineChangelog(
-	opened *spec.Spec, previous, release string, editor spec.EditorMode,
+	opened *spec.Spec, previous string, autorelease bool, editor spec.EditorMode,
 ) (*spec.Spec, error) {
-	if previous == "" || sources.ReleaseUsesAutorelease(release) {
+	if previous == "" || autorelease {
 		return opened, nil
 	}
 
@@ -700,10 +703,10 @@ func stripAutoreleaseBase(release string) (string, error) {
 }
 
 func locklessRenderRelease(
-	env *azldev.Env, autospec renderAutorelease, dir, filename, release string, history lastRender,
+	env *azldev.Env, autospec renderAutorelease, dir, filename string, autorelease bool, history lastRender,
 	versionChanged bool,
 ) (releaseUpdate, error) {
-	if !sources.ReleaseUsesAutorelease(release) || env.DryRun() {
+	if !autorelease || env.DryRun() {
 		return keepRelease, nil
 	}
 
@@ -799,7 +802,7 @@ func carryUnprocessedAutorelease(history lastRender) (releaseUpdate, error) {
 		return nil, fmt.Errorf("reading committed Release:\n%w", err)
 	}
 
-	if !sources.ReleaseUsesAutorelease(previousRelease) {
+	if !history.autorelease {
 		return keepRelease, nil
 	}
 
@@ -822,9 +825,9 @@ func carryUnprocessedAutorelease(history lastRender) (releaseUpdate, error) {
 // locklessChangelog returns the content of the prepared 'changelog' file for an
 // '%autorelease' spec, and whether the file should be written.
 func locklessChangelog(
-	env *azldev.Env, autospec renderAutorelease, dir, filename, release string, history lastRender,
+	env *azldev.Env, autospec renderAutorelease, dir, filename string, autorelease bool, history lastRender,
 ) (changelog string, write bool, err error) {
-	if !sources.ReleaseUsesAutorelease(release) || env.DryRun() {
+	if !autorelease || env.DryRun() {
 		return "", false, nil
 	}
 
@@ -880,12 +883,12 @@ func committedUnprocessedChangelog(
 		return "", false, fmt.Errorf("parsing committed autorelease spec:\n%w", err)
 	}
 
-	release, err := previous.GetLastTag("", "Release")
+	_, err = previous.GetLastTag("", "Release")
 	if err != nil {
 		return "", false, fmt.Errorf("reading committed Release:\n%w", err)
 	}
 
-	if !sources.ReleaseUsesAutorelease(release) {
+	if !history.autorelease {
 		return committedChangelogSection(history.spec)
 	}
 
@@ -945,6 +948,40 @@ func expandCommittedRelease(
 	}
 
 	return release, nil
+}
+
+func detectCommittedAutorelease(
+	env *azldev.Env, autospec renderAutorelease, dir, filename string, history lastRender,
+	versionChanged bool, editor spec.EditorMode,
+) (autorelease bool, err error) {
+	// A changed version takes its Release only from upstream, so duplicate
+	// committed Release tags do not block rendering.
+	if !versionChanged {
+		if _, err := committedReleaseTags(history, editor); err != nil {
+			return false, err
+		}
+	}
+
+	if history.spec == "" {
+		return false, nil
+	}
+
+	if renderedAutoreleaseMarker.MatchString(history.spec) {
+		return true, nil
+	}
+
+	snapshot, err := committedRenderSnapshot(env, dir, filename, history)
+	if err != nil {
+		return false, err
+	}
+	defer fileutils.RemoveAllAndUpdateErrorIfNil(env.FS(), snapshot, &err)
+
+	autorelease, err = autospec.UsesAutorelease(env, snapshot, filename)
+	if err != nil {
+		return false, fmt.Errorf("detecting committed autorelease:\n%w", err)
+	}
+
+	return autorelease, nil
 }
 
 func committedRenderSnapshot(
@@ -1171,12 +1208,17 @@ func locklessSpecUsesAutorelease(env *azldev.Env, path string) (bool, error) {
 		return false, fmt.Errorf("parsing spec for lockless render:\n%w", err)
 	}
 
-	release, err := opened.GetLastTag("", "Release")
+	_, err = opened.GetLastTag("", "Release")
 	if err != nil {
 		return false, fmt.Errorf("reading Release for lockless render:\n%w", err)
 	}
 
-	return sources.ReleaseUsesAutorelease(release), nil
+	uses, err := sources.SpecFileUsesAutorelease(env, env, path)
+	if err != nil {
+		return false, fmt.Errorf("detecting autorelease for lockless render:\n%w", err)
+	}
+
+	return uses, nil
 }
 
 // validateRenderNEVR rejects replacing rendered output with a lower NEVR.
@@ -1288,7 +1330,7 @@ func renderSpecNeedsHistory(env *azldev.Env, path string) (bool, error) {
 		return false, fmt.Errorf("parsing spec %#q:\n%w", path, err)
 	}
 
-	release, err := opened.GetLastTag("", "Release")
+	_, err = opened.GetLastTag("", "Release")
 	if errors.Is(err, spec.ErrNoSuchTag) {
 		return false, nil
 	}
@@ -1297,7 +1339,12 @@ func renderSpecNeedsHistory(env *azldev.Env, path string) (bool, error) {
 		return false, fmt.Errorf("reading Release from %#q:\n%w", path, err)
 	}
 
-	return sources.ReleaseUsesAutorelease(release), nil
+	uses, err := sources.SpecFileUsesAutorelease(env, env, path)
+	if err != nil {
+		return false, fmt.Errorf("detecting autorelease for render history:\n%w", err)
+	}
+
+	return uses, nil
 }
 
 func queryRenderSpecNEVR(env *azldev.Env, path, dir string, defines ...string) (*rpm.SpecInfo, error) {
@@ -1412,12 +1459,17 @@ func bumpLocklessSpec(env *azldev.Env, path string, update *locklessRenderUpdate
 		return false, fmt.Errorf("reading spec before release bump:\n%w", err)
 	}
 
-	release, err := opened.GetLastTag("", "Release")
+	_, err = opened.GetLastTag("", "Release")
 	if err != nil {
 		return false, fmt.Errorf("reading Release before release bump:\n%w", err)
 	}
 
-	if sources.ReleaseUsesAutorelease(release) {
+	autorelease, err := sources.SpecFileUsesAutorelease(env, env, path)
+	if err != nil {
+		return false, fmt.Errorf("detecting autorelease before release bump:\n%w", err)
+	}
+
+	if autorelease {
 		return false, nil
 	}
 

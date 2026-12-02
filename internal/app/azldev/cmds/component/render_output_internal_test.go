@@ -130,6 +130,10 @@ func TestLocklessRenderNEVRBeforeReplacement(t *testing.T) {
 					"\nversion=" + version.Version() + "\nrelease=" + version.Release() + "\n", nil
 			}
 
+			if !testCase.toolMissing {
+				stubRenderAutoreleaseDetection(t, env)
+			}
+
 			err = moveRenderedOutput(env.Env, testRenderStagingDir, prep, true)
 			if testCase.reject {
 				require.ErrorIs(t, err, errRenderNEVRValidation)
@@ -349,6 +353,7 @@ func stubIncreasingRenderNEVR(t *testing.T, env *testutils.TestEnv) {
 
 		return "", nil
 	}
+	stubRenderAutoreleaseDetection(t, env)
 }
 
 func writeOriginalRenderOutput(t *testing.T, fileSystem afero.Fs, root string) {
@@ -663,6 +668,8 @@ func TestLocklessRenderNEVRResolvesAutoreleaseHistory(t *testing.T) {
 
 				return "name=curl\nepoch=0\nversion=1\nrelease=" + release + "\n", nil
 			}
+
+			stubRenderAutoreleaseDetection(t, env)
 
 			err := moveRenderedOutput(env.Env, testRenderStagingDir, &preparedComponent{
 				lockless: true, specFilename: "curl.spec", compOutputDir: testRenderOutputDir,
