@@ -589,7 +589,8 @@ func TestPruneOrphanRenderedDirs(t *testing.T) {
 	t.Run("removes only orphan dirs, leaves resolved components", func(t *testing.T) {
 		t.Parallel()
 
-		testFS := afero.NewMemMapFs()
+		env := testutils.NewTestEnv(t)
+		testFS := env.TestFS
 		require.NoError(t, fileutils.MkdirAll(testFS, "/out/c/curl"))
 		require.NoError(t, fileutils.WriteFile(testFS, "/out/c/curl/curl.spec",
 			[]byte("Name: curl"), fileperms.PublicFile))
@@ -597,7 +598,7 @@ func TestPruneOrphanRenderedDirs(t *testing.T) {
 		require.NoError(t, fileutils.WriteFile(testFS, "/out/README.md",
 			[]byte("docs"), fileperms.PublicFile))
 
-		err := pruneOrphanRenderedDirs(testFS, "/out", []string{"curl"})
+		err := pruneOrphanRenderedDirs(env.Env, "/out", "", []string{"curl"})
 		require.NoError(t, err)
 
 		// Resolved component is preserved (content untouched).
@@ -729,8 +730,14 @@ func TestWriteFailureMarkers(t *testing.T) {
 
 		results := []*RenderResult{
 			{Component: "ok-pkg", OutputDir: "/output/o/ok-pkg", Status: renderStatusError},
-			{Component: "extra-pkg", OutputDir: "/output/e/extra-pkg", Status: renderStatusError},
-			{Component: "no-marker", OutputDir: "/output/n/no-marker", Status: renderStatusError},
+			{
+				Component: "extra-pkg", OutputDir: "/output/e/extra-pkg",
+				Status: renderStatusError,
+			},
+			{
+				Component: "no-marker", OutputDir: "/output/n/no-marker",
+				Status: renderStatusError,
+			},
 			{Component: "no-dir", OutputDir: "/output/x/no-dir", Status: renderStatusError},
 		}
 
@@ -780,6 +787,7 @@ func TestFinishComponentRender_PreservesGitMetadata(t *testing.T) {
 
 			prep := &preparedComponent{
 				comp: comp, specFilename: "curl.spec", compOutputDir: "/output/curl", lockless: true,
+				baselineDir: "/output/curl",
 			}
 			mockResults := map[string]*sources.ComponentMockResult{"curl": {}}
 
@@ -825,6 +833,7 @@ func TestFinishComponentRender_CheckOnlyMetadata(t *testing.T) {
 
 				prep := &preparedComponent{
 					comp: comp, specFilename: "curl.spec", compOutputDir: "/output/curl", lockless: lockless,
+					baselineDir: "/output/curl",
 				}
 				changed, err := finishComponentRender(env.Env, prep,
 					map[string]*sources.ComponentMockResult{"curl": {}}, "/staging", true, true, false)
@@ -943,6 +952,7 @@ func TestFinishComponentRender_ComparisonBeforeBump(t *testing.T) {
 			prep := &preparedComponent{
 				comp: comp, specFilename: "curl.spec", compOutputDir: "/output/curl",
 				lockless: true, update: &locklessRenderUpdate{},
+				baselineDir: "/output/curl",
 			}
 
 			stubIncreasingRenderNEVR(t, env)

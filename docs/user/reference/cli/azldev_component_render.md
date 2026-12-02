@@ -47,6 +47,9 @@ Unchanged changelog files are preserved so rpmautospec can generate later entrie
 Autorelease skips bumpspec. Rendering never prompts for a message.
 Before replacing existing lockless output, compare NEVRs using host rpmspec.
 Autorelease requires an equal or higher NEVR; non-autorelease requires a higher NEVR.
+For lockless components, all output comparisons use files committed at HEAD.
+Staged, unstaged, and untracked output never affects drift or release validation.
+Locked components compare against existing working-tree output instead.
 Rendered output is never committed. Uncommitted and untracked project files are
 used as-is; the previous render (spec, changelog, Version, and upstream commit)
 is still read from committed files only. Output must be inside the project
@@ -70,7 +73,7 @@ When rendering all components (-a), the --clean-stale flag prunes orphan
 rendered-spec directories (per-component dirs that no longer correspond to
 any component in the project config). Per-component dirs that ARE in config
 are overwritten in place by the render itself; this means each render's
-result table accurately reflects which components actually changed on disk.
+result table compares working output for locked components and HEAD for lockless components.
 Top-level non-component siblings (e.g. a hand-placed README.md) are
 preserved. When using a custom output directory (--output-dir), --force is
 required alongside --clean-stale as a safety measure. This flag is only
@@ -97,7 +100,7 @@ azldev component render [flags]
 
 ```
   -a, --all-components[=true|false]         Include all components
-      --check-only[=true|false]             render to a staging area and compare against the existing on-disk output without modifying the output directory. Exits 0 when nothing would change and 1 when any component would drift. With -a + --clean-stale, also fails on orphan rendered-spec directories. Intended for CI gates.
+      --check-only[=true|false]             render to a staging area and compare against existing output (committed at HEAD for lockless components) without modifying the output directory. Exits 0 when nothing would change and 1 when any component would drift. With -a + --clean-stale, also fails on orphan rendered-spec directories. Intended for CI gates.
       --clean-stale[=true|false]            prune rendered-spec directories that no longer correspond to a configured component (only with -a; requires -f with -o). Top-level non-component siblings are preserved.
       --commit-message string               changelog text for lockless release entries, instead of text detected from project commits; upstream changes are still appended
   -p, --component stringArray               Component name pattern

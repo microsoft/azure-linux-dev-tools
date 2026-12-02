@@ -301,6 +301,7 @@ func TestSkillsDocumentLocklessRender(t *testing.T) {
 
 	doc, err := agentskill.SkillDocument("azldev-refresh-upstream-commit", testParams())
 	require.NoError(t, err)
+	assert.Contains(t, doc, "Locked renders retain\nworking-tree comparisons")
 	assert.Contains(t, doc, "fully parsed committed TOML")
 	assert.Contains(t, doc, "No — render uses uncommitted inputs directly")
 	assert.Contains(t, doc, "Rendering runs with uncommitted or untracked files anywhere in the repository")

@@ -96,6 +96,7 @@ func TestFinishLocklessRender_AutoreleaseChangelog(t *testing.T) {
 			prep := &preparedComponent{
 				comp: comp, specFilename: "curl.spec", compOutputDir: testRenderOutputDir,
 				lockless: true, update: update,
+				baselineDir: testRenderOutputDir,
 			}
 			changed, err := finishComponentRender(env.Env, prep,
 				map[string]*sources.ComponentMockResult{"curl": {}}, "/staging", true, testCase.checkOnly, false)

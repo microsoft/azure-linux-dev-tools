@@ -41,6 +41,7 @@ type RenderOptions struct {
 	NoChangeRebuild   bool
 	RPMDevBumpspec    bool
 	CommitMessage     string
+	baselineDir       string
 }
 
 func renderOnAppInit(_ *azldev.App, parentCmd *cobra.Command) {
@@ -68,7 +69,10 @@ prepend an entry for the current release using the same message rules.
 Unchanged changelog files are preserved so rpmautospec can generate later entries.
 Autorelease skips bumpspec. Rendering never prompts for a message.
 Before replacing existing lockless output, compare NEVRs using host rpmspec.
-Autorelease requires an equal or higher NEVR; non-autorelease requires a higher NEVR.`
+Autorelease requires an equal or higher NEVR; non-autorelease requires a higher NEVR.
+For lockless components, all output comparisons use files committed at HEAD.
+Staged, unstaged, and untracked output never affects drift or release validation.
+Locked components compare against existing working-tree output instead.`
 
 // NewRenderCmd constructs a [cobra.Command] for the "component render" CLI subcommand.
 func NewRenderCmd() *cobra.Command {
@@ -122,7 +126,7 @@ When rendering all components (-a), the --clean-stale flag prunes orphan
 rendered-spec directories (per-component dirs that no longer correspond to
 any component in the project config). Per-component dirs that ARE in config
 are overwritten in place by the render itself; this means each render's
-result table accurately reflects which components actually changed on disk.
+result table compares working output for locked components and HEAD for lockless components.
 Top-level non-component siblings (e.g. a hand-placed README.md) are
 preserved. When using a custom output directory (--output-dir), --force is
 required alongside --clean-stale as a safety measure. This flag is only
@@ -170,7 +174,7 @@ func addRenderOptions(cmd *cobra.Command, options *RenderOptions) {
 			"siblings are preserved.")
 
 	cmd.Flags().BoolVar(&options.CheckOnly, "check-only", false,
-		"render to a staging area and compare against the existing on-disk output "+
+		"render to a staging area and compare against existing output (committed at HEAD for lockless components) "+
 			"without modifying the output directory. Exits 0 when nothing would change "+
 			"and 1 when any component would drift. With -a + --clean-stale, also fails "+
 			"on orphan rendered-spec directories. Intended for CI gates.")
@@ -181,7 +185,7 @@ func addRenderOptions(cmd *cobra.Command, options *RenderOptions) {
 		"changelog text for lockless release entries, instead of text detected from "+
 			"project commits; upstream changes are still appended")
 
-	// --check-only is a read-only diff against on-disk state; --fail-on-error
+	// --check-only is a read-only diff; --fail-on-error
 	// is the loud-failure-per-run knob. Combining them is semantically
 	// muddled (CI would fail on stale failures even when on-disk markers
 	// already record them) and forcing a choice keeps the contract crisp.
@@ -265,7 +269,10 @@ func RenderComponents(env *azldev.Env, options *RenderOptions) ([]*RenderResult,
 	results := make([]*RenderResult, len(componentList))
 
 	// ── Phase 1: Parallel source preparation ──
-	prepared := parallelPrepare(env, mockProcessor, componentList, stagingDir, options, results)
+	prepared, err := prepareRenderWithBaseline(env, mockProcessor, componentList, stagingDir, options, results)
+	if err != nil {
+		return nil, err
+	}
 
 	// ── Phase 2: Mode-specific source processing ──
 	mockResultMap := processRenderSources(env, mockProcessor, stagingDir, prepared)
@@ -287,7 +294,7 @@ func RenderComponents(env *azldev.Env, options *RenderOptions) ([]*RenderResult,
 			names[idx] = comp.GetName()
 		}
 
-		if pruneErr := pruneOrphanRenderedDirs(env.FS(), options.OutputDir, names); pruneErr != nil {
+		if pruneErr := pruneOrphanRenderedDirs(env, options.OutputDir, options.baselineDir, names); pruneErr != nil {
 			return nil, fmt.Errorf("pruning orphan rendered-spec dirs in %#q:\n%w", options.OutputDir, pruneErr)
 		}
 	}
@@ -296,16 +303,10 @@ func RenderComponents(env *azldev.Env, options *RenderOptions) ([]*RenderResult,
 	parallelFinish(env, prepared, mockResultMap, results, stagingDir,
 		options.Force, options.CheckOnly, options.NoChangeRebuild)
 
-	// Only locked failures write markers; lockless failures preserve output.
-	writeFailureMarkers(env.FS(), results, options.Force, options.CheckOnly)
-
-	finalizeLocklessRenders(env, prepared, results, options.CheckOnly)
-
-	// Sort results alphabetically for consistent output.
-	sortRenderResults(results)
+	finalizeRenderResults(env, options, prepared, results)
 
 	if options.CheckOnly {
-		return results, checkOnlyRenderResult(env.FS(), options, componentList, results)
+		return results, checkOnlyRenderResult(env, options, componentList, results)
 	}
 
 	return results, checkRenderErrors(results, options.FailOnError)
@@ -318,7 +319,7 @@ func RenderComponents(env *azldev.Env, options *RenderOptions) ([]*RenderResult,
 // The error message names every changed component and orphan so CI logs are
 // useful at a glance.
 func checkOnlyRenderResult(
-	fileSystem opctx.FS,
+	env *azldev.Env,
 	options *RenderOptions,
 	resolvedComps []components.Component,
 	results []*RenderResult,
@@ -339,7 +340,7 @@ func checkOnlyRenderResult(
 			names[idx] = comp.GetName()
 		}
 
-		found, err := findOrphanRenderedDirs(fileSystem, options.OutputDir, names)
+		found, err := findRenderOrphanDirs(env, options.OutputDir, options.baselineDir, names)
 		if err != nil {
 			return fmt.Errorf("checking for orphan rendered-spec dirs:\n%w", err)
 		}
@@ -451,6 +452,7 @@ type preparedComponent struct {
 	lockless      bool
 	outputTouched bool
 	outputExisted bool
+	baselineDir   string
 }
 
 // prepResult pairs a prepared component (on success) or a render result (on error).
@@ -860,12 +862,12 @@ func finishOneComponent(
 }
 
 // finishComponentRender applies mock results, filters locked components' files,
-// diffs the staging tree against the existing output with mode-specific exclusions,
+// diffs the staging tree against mode-specific output baselines,
 // and (unless checkOnly is set) bumps lockless upstream specs and publishes output.
 // stagingDir is the root staging directory containing the component's subdirectory.
 //
-// Returns changed=true when the prepared tree differs from the existing output
-// (or no existing output is present), or a subsequent release bump changes the spec.
+// Returns changed=true when the prepared tree differs from its output baseline
+// (or no output is present), or a subsequent release bump changes the spec.
 // Check-only compares before bumping and does not replace output.
 func finishComponentRender(
 	env *azldev.Env,
@@ -916,7 +918,7 @@ func finishComponentRender(
 	}
 
 	// Compare before the final bump so '--check-only' does not manufacture release drift.
-	changed, diffErr := diffRenderedOutput(env.FS(), componentDir, prep.compOutputDir, prep.lockless)
+	changed, diffErr := diffRenderedOutput(env.FS(), componentDir, prep.comparisonDir(), prep.lockless)
 	if diffErr != nil {
 		return false, fmt.Errorf("comparing rendered output for %#q:\n%w", componentName, diffErr)
 	}
@@ -1047,7 +1049,7 @@ func moveRenderedOutput(env *azldev.Env, tempDir string, prep *preparedComponent
 			componentOutputDir)
 	}
 
-	if exists && prep.lockless {
+	if prep.lockless && prep.baselineDir != "" {
 		if err := validateRenderNEVR(env, tempDir, prep); err != nil {
 			return err
 		}
@@ -1265,16 +1267,16 @@ func validateOutputDir(outputDir string) error {
 // them too, but in practice the only callers want orphan cleanup, not a
 // blanket sweep.
 func pruneOrphanRenderedDirs(
-	fileSystem opctx.FS, outputDir string, componentNames []string,
+	env *azldev.Env, outputDir, baselineDir string, componentNames []string,
 ) error {
-	orphans, err := findOrphanRenderedDirs(fileSystem, outputDir, componentNames)
+	orphans, err := findRenderOrphanDirs(env, outputDir, baselineDir, componentNames)
 	if err != nil {
 		return err
 	}
 
 	for _, rel := range orphans {
 		fullPath := filepath.Join(outputDir, rel)
-		if removeErr := fileSystem.RemoveAll(fullPath); removeErr != nil {
+		if removeErr := env.FS().RemoveAll(fullPath); removeErr != nil {
 			return fmt.Errorf("removing orphan rendered-spec dir %#q:\n%w", fullPath, removeErr)
 		}
 
@@ -1282,6 +1284,37 @@ func pruneOrphanRenderedDirs(
 	}
 
 	return nil
+}
+
+func findRenderOrphanDirs(
+	env *azldev.Env, outputDir, baselineDir string, componentNames []string,
+) ([]string, error) {
+	orphans, err := findOrphanRenderedDirs(env.FS(), outputDir, componentNames)
+	if err != nil {
+		return nil, err
+	}
+
+	orphans = slices.DeleteFunc(orphans, func(path string) bool {
+		return env.ComponentWithoutLockfile(filepath.Base(path))
+	})
+	if baselineDir == "" {
+		return orphans, nil
+	}
+
+	committed, err := findOrphanRenderedDirs(env.FS(), baselineDir, componentNames)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, path := range committed {
+		if env.ComponentWithoutLockfile(filepath.Base(path)) {
+			orphans = append(orphans, path)
+		}
+	}
+
+	slices.Sort(orphans)
+
+	return orphans, nil
 }
 
 // writeFailureMarkers writes a RENDER_FAILED marker for errored locked components.
@@ -1373,12 +1406,16 @@ func validateCleanStaleOptions(options *RenderOptions) error {
 const renderErrorMarkerContent = "Rendering failed. See azldev logs for details.\n"
 
 // diffRenderedOutput compares the rendered staging tree (expectedDir) against
-// the existing on-disk output (actualDir) and returns true when they differ.
+// its output baseline (actualDir) and returns true when they differ.
 // A missing actualDir always counts as drift. Symlinks are compared by target
 // (filesystems without symlink support skip that check; matches production
 // render behavior). Only lockless rendering ignores the root '.git' entry
 // and '.no-change-rebuild' marker on both sides.
 func diffRenderedOutput(fileSystem opctx.FS, expectedDir, actualDir string, lockless bool) (bool, error) {
+	if actualDir == "" {
+		return true, nil
+	}
+
 	actualExists, err := fileutils.DirExists(fileSystem, actualDir)
 	if err != nil {
 		return false, fmt.Errorf("checking actual output dir %#q:\n%w", actualDir, err)
@@ -1409,6 +1446,10 @@ func diffRenderedOutput(fileSystem opctx.FS, expectedDir, actualDir string, lock
 // a component that would fail must already be marked failed on disk, with
 // no extra stale output around it.
 func outputDriftsFromMarker(fileSystem opctx.FS, outputDir string) (bool, error) {
+	if outputDir == "" {
+		return true, nil
+	}
+
 	exists, err := fileutils.DirExists(fileSystem, outputDir)
 	if err != nil {
 		return false, fmt.Errorf("checking output dir %#q:\n%w", outputDir, err)

@@ -192,6 +192,11 @@ Base handling is scoped to the autorelease invocation. For example,
 `%{?autorelease:%{autorelease -b 9}}%{!?autorelease:1%{?dist}}`.
 Preserve the conditional fallback and base-like text in other macro arguments.
 
+All lockless render comparisons, including `--check-only`, no-change decisions, and NEVR
+validation, use output committed at `HEAD`. Never use staged, unstaged, or
+untracked rendered files as the previous lockless output. Locked renders retain
+working-tree comparisons, including failure-marker checks and orphan cleanup.
+
 The final host `rpmdev-bumpspec -c` comment is the `--commit-message` text
 (default: detected from project commits), followed by one `- `-prefixed line per upstream change. Autorelease skips
 `rpmdev-bumpspec`. Rendering never prompts for a message. Without `--commit-message`, the text is the

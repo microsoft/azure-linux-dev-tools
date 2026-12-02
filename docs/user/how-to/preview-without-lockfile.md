@@ -37,8 +37,16 @@ paths and warns about the collision; lockless rendering replaces those entries.
 Locked rendered output is copied, so the work and output directories may reside
 on different filesystems. Lockless output continues to use moves.
 Only lockless `render --check-only` ignores root `.git` and
-`.no-change-rebuild` entries. Locked rendering compares all existing output
+`.no-change-rebuild` entries. Locked rendering compares all working-tree output
 entries after removing Git metadata from its staging directory.
+Lockless comparisons use output committed at `HEAD`, never staged, unstaged,
+or untracked rendered files. This applies to normal rendering, `--check-only`,
+no-change decisions, orphan detection, and NEVR validation. Locked rendering
+continues to compare against existing on-disk output, including failure markers,
+and removes uncommitted orphan directories with `--clean-stale`. In mixed projects,
+each orphan uses the mode selected for its name in `lockless-components.txt`.
+An output directory outside the project repository has no committed lockless
+baseline; locked components can still compare against that directory normally.
 Lockless Release edits preserve existing tag casing and alignment; locked
 components retain the established `Release: value` normalization.
 
@@ -434,7 +442,7 @@ continues with `update to upstream <component-name> commit <current-hash>` as th
 upstream changes text. Other errors collecting the Git log remain fatal.
 An error reading the current pin is fatal.
 
-It then compares the prepared tree with existing output, ignoring the root `.git`
+It then compares the prepared tree with output committed at `HEAD`, ignoring the root `.git`
 and any top-level `.no-change-rebuild` on both sides.
 `--check-only` stops here, before the final release bump.
 If normal rendering detects no changes, it returns an error without replacing
