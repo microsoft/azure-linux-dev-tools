@@ -28,6 +28,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const renderTestCommand = "render"
+
 func TestComponentCommandOptionsDefaultsToStructural(t *testing.T) {
 	assert.Equal(t, spec.EditorStructural, componentCommandOptions{}.specEditorMode())
 }
@@ -170,7 +172,7 @@ func TestSpecEditorOptionRoutesToRelevantComponentCommands(t *testing.T) {
 				t.Run(command, func(t *testing.T) {
 					editor, err := executeSpecEditorProductionCommand(t, command, testCase.args...)
 
-					if command == "render" {
+					if command == renderTestCommand {
 						require.NoError(t, err)
 					} else {
 						require.ErrorIs(t, err, errSpecEditorObserved)
@@ -245,6 +247,10 @@ func (p *specEditorObservingPreparer) observePreparedSpec(componentName, outputD
 
 func executeSpecEditorProductionCommand(t *testing.T, command string, args ...string) (spec.EditorMode, error) {
 	t.Helper()
+
+	if command == "render" {
+		stubOutsideRenderBaseline(t)
+	}
 
 	var editor spec.EditorMode
 

@@ -1183,8 +1183,17 @@ func locklessSpecUsesAutorelease(env *azldev.Env, path string) (bool, error) {
 // Unprocessed %autorelease specs are resolved against the component's filtered
 // dist-git history, as lockless builds resolve them, instead of plain rpmspec.
 func validateRenderNEVR(env *azldev.Env, preparedDir string, prep *preparedComponent) error {
-	existingPath := filepath.Join(prep.compOutputDir, prep.specFilename)
+	existingPath := filepath.Join(prep.baselineDir, prep.specFilename)
 	newPath := filepath.Join(preparedDir, prep.specFilename)
+
+	exists, err := fileutils.Exists(env.FS(), existingPath)
+	if err != nil {
+		return fmt.Errorf("%w: checking committed spec:\n%w", errRenderNEVRValidation, err)
+	}
+
+	if !exists {
+		return nil
+	}
 
 	existingHistory, err := renderSpecNeedsHistory(env, existingPath)
 	if err != nil {
@@ -1242,8 +1251,7 @@ func queryRenderNEVRs(
 	if existingHistory {
 		existing, err = history.Committed(prep.specFilename)
 	} else {
-		existing, err = queryRenderSpecNEVR(env, filepath.Join(prep.compOutputDir, prep.specFilename),
-			prep.compOutputDir)
+		existing, err = queryRenderSpecNEVR(env, filepath.Join(prep.baselineDir, prep.specFilename), prep.baselineDir)
 	}
 
 	if err != nil {

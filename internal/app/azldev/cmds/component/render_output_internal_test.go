@@ -78,6 +78,7 @@ func TestLocklessRenderNEVRBeforeReplacement(t *testing.T) {
 
 			prep := &preparedComponent{
 				lockless: true, specFilename: "curl.spec", compOutputDir: testRenderOutputDir,
+				baselineDir: testRenderOutputDir,
 			}
 			existing, err := rpm.NewVersion(testCase.existing)
 			require.NoError(t, err)
@@ -665,6 +666,7 @@ func TestLocklessRenderNEVRResolvesAutoreleaseHistory(t *testing.T) {
 
 			err := moveRenderedOutput(env.Env, testRenderStagingDir, &preparedComponent{
 				lockless: true, specFilename: "curl.spec", compOutputDir: testRenderOutputDir,
+				baselineDir: testRenderOutputDir,
 			}, true)
 			if testCase.reject {
 				require.ErrorIs(t, err, errRenderNEVRValidation)

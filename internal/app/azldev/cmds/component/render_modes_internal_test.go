@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/components"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/sources"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/testutils"
@@ -21,6 +22,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/git"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -89,6 +91,8 @@ func (p *renderModeObservingPreparer) PrepareSources(
 }
 
 func TestLocklessRenderPreservesAllFilesWithoutMock(t *testing.T) {
+	stubOutsideRenderBaseline(t)
+
 	env := testutils.NewTestEnvWithoutLockfile(t)
 	version := env.Config.Distros["test-distro"].Versions["1.0"]
 	version.MockConfigPath = ""
@@ -171,6 +175,8 @@ func TestLocklessRenderPreservesAllFilesWithoutMock(t *testing.T) {
 }
 
 func TestRenderComponentsSelectsLockModeFromFile(t *testing.T) {
+	stubOutsideRenderBaseline(t)
+
 	for _, testCase := range []struct {
 		name            string
 		withoutLockfile bool
@@ -251,6 +257,17 @@ func TestRenderComponentsSelectsLockModeFromFile(t *testing.T) {
 			assert.Equal(t, testCase.withoutLockfile, env.Env.WithoutLockfile())
 		})
 	}
+}
+
+func stubOutsideRenderBaseline(t *testing.T) {
+	t.Helper()
+
+	original := openRenderRepo
+	openRenderRepo = func(*azldev.Env) (*git.Repo, string, error) {
+		return nil, renderTestProjectRoot, nil
+	}
+
+	t.Cleanup(func() { openRenderRepo = original })
 }
 
 func TestRenderComponentsRequiresLocksForUnlistedComponents(t *testing.T) {
