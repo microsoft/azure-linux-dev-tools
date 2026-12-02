@@ -598,7 +598,7 @@ func TestPruneOrphanRenderedDirs(t *testing.T) {
 		require.NoError(t, fileutils.WriteFile(testFS, "/out/README.md",
 			[]byte("docs"), fileperms.PublicFile))
 
-		err := pruneOrphanRenderedDirs(env.Env, "/out", "", []string{"curl"})
+		err := pruneOrphanRenderedDirs(env.Env, "/out", []string{"curl"})
 		require.NoError(t, err)
 
 		// Resolved component is preserved (content untouched).

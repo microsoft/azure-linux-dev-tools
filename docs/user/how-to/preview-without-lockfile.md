@@ -41,10 +41,15 @@ Only lockless `render --check-only` ignores root `.git` and
 entries after removing Git metadata from its staging directory.
 Lockless comparisons use output committed at `HEAD`, never staged, unstaged,
 or untracked rendered files. This applies to normal rendering, `--check-only`,
-no-change decisions, orphan detection, and NEVR validation. Locked rendering
+no-change decisions and NEVR validation. Locked rendering
 continues to compare against existing on-disk output, including failure markers,
-and removes uncommitted orphan directories with `--clean-stale`. In mixed projects,
-each orphan uses the mode selected for its name in `lockless-components.txt`.
+and removes uncommitted orphan directories with `--clean-stale`.
+Lockless-only rendering ignores `--clean-stale`, including its `-a` and custom-output
+force requirements. In mixed renders, stale-directory checks and removal apply only
+to locked directories. Names listed in `lockless-components.txt`, including their
+encoded aliases, are never reported as stale or removed by cleanup, even when their
+component configuration is gone. Remove their rendered directories manually if
+needed. Once a name is removed from the list, locked cleanup rules apply to it.
 An output directory outside the project repository has no committed lockless
 baseline; locked components can still compare against that directory normally.
 Lockless Release edits preserve existing tag casing and alignment; locked

@@ -41,7 +41,6 @@ type RenderOptions struct {
 	NoChangeRebuild   bool
 	RPMDevBumpspec    bool
 	CommitMessage     string
-	baselineDir       string
 }
 
 func renderOnAppInit(_ *azldev.App, parentCmd *cobra.Command) {
@@ -74,6 +73,16 @@ Autorelease requires an equal or higher NEVR; non-autorelease requires a higher 
 For lockless components, all output comparisons use files committed at HEAD.
 Staged, unstaged, and untracked output never affects drift or release validation.
 Locked components compare against existing working-tree output instead.`
+
+const renderCleanupHelp = `When rendering all components (-a), --clean-stale prunes orphan locked
+rendered-spec directories (directories with no configured component).
+Lockless directories are never reported as stale or removed by this flag,
+including in --check-only mode. Lockless-only selections ignore --clean-stale.
+Configured components are overwritten by the render itself; the result table
+compares working output for locked components and HEAD for lockless components.
+Top-level non-component siblings (e.g. a hand-placed README.md) are preserved.
+For locked renders, --clean-stale requires -a and, with a custom --output-dir,
+--force as a safety measure.`
 
 // NewRenderCmd constructs a [cobra.Command] for the "component render" CLI subcommand.
 func NewRenderCmd() *cobra.Command {
@@ -121,17 +130,8 @@ The spec retains its RPM macros, including %autorelease and %autochangelog.
 All prepared files except .git are retained, without filtering or spectool. Host
 rpmautospec generate-changelog/calculate-release are used only when needed for
 release history or provenance. Provenance is captured before carryover/bumping and inlined with %define.
-Lockless output adds no macros file, load directive, or Source9999. Locked components keep their existing behavior.` + "\n\n" + renderLocalHelp + `
-
-When rendering all components (-a), the --clean-stale flag prunes orphan
-rendered-spec directories (per-component dirs that no longer correspond to
-any component in the project config). Per-component dirs that ARE in config
-are overwritten in place by the render itself; this means each render's
-result table compares working output for locked components and HEAD for lockless components.
-Top-level non-component siblings (e.g. a hand-placed README.md) are
-preserved. When using a custom output directory (--output-dir), --force is
-required alongside --clean-stale as a safety measure. This flag is only
-valid with -a.`,
+Lockless output adds no macros file, load directive, or Source9999. Locked components keep their existing behavior.` +
+			"\n\n" + renderLocalHelp + "\n\n" + renderCleanupHelp,
 		Example: `  # Render all components (output dir from config)
   azldev component render -a
 
@@ -170,15 +170,15 @@ func addRenderOptions(cmd *cobra.Command, options *RenderOptions) {
 	cmd.Flags().BoolVarP(&options.Force, "force", "f", false, "allow overwriting existing rendered component directories")
 
 	cmd.Flags().BoolVar(&options.CleanStale, "clean-stale", false,
-		"prune rendered-spec directories that no longer correspond to a configured "+
+		"prune locked rendered-spec directories that no longer correspond to a configured "+
 			"component (only with -a; requires -f with -o). Top-level non-component "+
-			"siblings are preserved.")
+			"siblings are preserved. Ignored for lockless components.")
 
 	cmd.Flags().BoolVar(&options.CheckOnly, "check-only", false,
 		"render to a staging area and compare against existing output (committed at HEAD for lockless components) "+
 			"without modifying the output directory. Exits 0 when nothing would change "+
 			"and 1 when any component would drift. With -a + --clean-stale, also fails "+
-			"on orphan rendered-spec directories. Intended for CI gates.")
+			"on orphan locked rendered-spec directories. Intended for CI gates.")
 	cmd.Flags().BoolVar(&options.NoChangeRebuild, "no-change-rebuild", false,
 		"allow unchanged upstream renders and local autorelease renders; record a timestamp only for autorelease")
 	addRPMDevBumpspecFlag(cmd, &options.RPMDevBumpspec)
@@ -222,15 +222,9 @@ func RenderComponents(env *azldev.Env, options *RenderOptions) ([]*RenderResult,
 		return nil, err
 	}
 
-	if err := validateCleanStaleOptions(options); err != nil {
-		return nil, err
-	}
-
-	resolver := components.NewResolver(env)
-
-	comps, err := resolver.FindComponents(&options.ComponentFilter)
+	comps, err := resolveRenderComponents(env, options)
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve components:\n%w", err)
+		return nil, err
 	}
 
 	env = env.WithMockRootComponents(comps.Names()...)
@@ -295,7 +289,7 @@ func RenderComponents(env *azldev.Env, options *RenderOptions) ([]*RenderResult,
 			names[idx] = comp.GetName()
 		}
 
-		if pruneErr := pruneOrphanRenderedDirs(env, options.OutputDir, options.baselineDir, names); pruneErr != nil {
+		if pruneErr := pruneOrphanRenderedDirs(env, options.OutputDir, names); pruneErr != nil {
 			return nil, fmt.Errorf("pruning orphan rendered-spec dirs in %#q:\n%w", options.OutputDir, pruneErr)
 		}
 	}
@@ -341,7 +335,7 @@ func checkOnlyRenderResult(
 			names[idx] = comp.GetName()
 		}
 
-		found, err := findRenderOrphanDirs(env, options.OutputDir, options.baselineDir, names)
+		found, err := findRenderOrphanDirs(env, options.OutputDir, names)
 		if err != nil {
 			return fmt.Errorf("checking for orphan rendered-spec dirs:\n%w", err)
 		}
@@ -1268,9 +1262,9 @@ func validateOutputDir(outputDir string) error {
 // them too, but in practice the only callers want orphan cleanup, not a
 // blanket sweep.
 func pruneOrphanRenderedDirs(
-	env *azldev.Env, outputDir, baselineDir string, componentNames []string,
+	env *azldev.Env, outputDir string, componentNames []string,
 ) error {
-	orphans, err := findRenderOrphanDirs(env, outputDir, baselineDir, componentNames)
+	orphans, err := findRenderOrphanDirs(env, outputDir, componentNames)
 	if err != nil {
 		return err
 	}
@@ -1288,34 +1282,31 @@ func pruneOrphanRenderedDirs(
 }
 
 func findRenderOrphanDirs(
-	env *azldev.Env, outputDir, baselineDir string, componentNames []string,
+	env *azldev.Env, outputDir string, componentNames []string,
 ) ([]string, error) {
-	orphans, err := findOrphanRenderedDirs(env.FS(), outputDir, componentNames)
-	if err != nil {
-		return nil, err
-	}
+	preserved := slices.Clone(componentNames)
 
-	orphans = slices.DeleteFunc(orphans, func(path string) bool {
-		return env.ComponentWithoutLockfile(filepath.Base(path))
-	})
-	if baselineDir == "" {
-		return orphans, nil
-	}
-
-	committed, err := findOrphanRenderedDirs(env.FS(), baselineDir, componentNames)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, path := range committed {
-		if env.ComponentWithoutLockfile(filepath.Base(path)) {
-			orphans = append(orphans, path)
+	for name, lockless := range env.Config().LocklessComponents {
+		if lockless {
+			preserved = append(preserved, name)
 		}
 	}
 
-	slices.Sort(orphans)
+	return findOrphanRenderedDirs(env.FS(), outputDir, preserved)
+}
 
-	return orphans, nil
+func locklessRenderSelection(env *azldev.Env, selected *components.ComponentSet) bool {
+	if selected == nil || selected.Len() == 0 {
+		return false
+	}
+
+	for _, comp := range selected.Components() {
+		if !env.ComponentWithoutLockfile(comp.GetName()) {
+			return false
+		}
+	}
+
+	return true
 }
 
 // writeFailureMarkers writes a RENDER_FAILED marker for errored locked components.
@@ -1381,9 +1372,28 @@ func writeFailureMarkers(
 	}
 }
 
+func resolveRenderComponents(env *azldev.Env, options *RenderOptions) (*components.ComponentSet, error) {
+	cleanupErr := validateCleanStaleOptions(options)
+	if cleanupErr != nil && len(env.Config().LocklessComponents) == 0 {
+		return nil, cleanupErr
+	}
+
+	selected, err := components.NewResolver(env).FindComponents(&options.ComponentFilter)
+
+	if options.CleanStale && locklessRenderSelection(env, selected) {
+		options.CleanStale = false
+	} else if cleanupErr != nil {
+		return nil, cleanupErr
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve components:\n%w", err)
+	}
+
+	return selected, nil
+}
+
 // validateCleanStaleOptions enforces the constraints around --clean-stale.
-// Extracted from RenderComponents to keep its complexity below the linter's
-// cyclomatic threshold.
 func validateCleanStaleOptions(options *RenderOptions) error {
 	if !options.CleanStale {
 		return nil

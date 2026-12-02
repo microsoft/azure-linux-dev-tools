@@ -23,7 +23,7 @@ import (
 // index. Git writes the files directly, preserving symlinks without buffering
 // the rendered tree's contents in memory or touching the project's index.
 func snapshotRenderBaseline(
-	env *azldev.Env, stagingDir, outputDir string, names []string, includeOrphans bool,
+	env *azldev.Env, stagingDir, outputDir string, names []string,
 ) (string, error) {
 	baseline := filepath.Join(stagingDir, "committed-output")
 	if env.DryRun() {
@@ -45,12 +45,6 @@ func snapshotRenderBaseline(
 
 	if len(names) > 0 {
 		if err := checkoutRenderBaseline(env, root, tree, stagingDir, baseline, names); err != nil {
-			return "", err
-		}
-	}
-
-	if includeOrphans {
-		if err := snapshotRenderDirectories(env, root, tree.Hash(), baseline); err != nil {
 			return "", err
 		}
 	}
@@ -85,24 +79,6 @@ func checkoutRenderBaseline(
 	if err := runRenderBaselineGit(env, root, index, files,
 		"checkout-index", "-z", "--stdin", "--prefix="+baseline+string(filepath.Separator)); err != nil {
 		return err
-	}
-
-	return nil
-}
-
-func snapshotRenderDirectories(env *azldev.Env, root, tree, baseline string) error {
-	dirs, err := git.RunInDir(env, env, root, "ls-tree", "-r", "-d", "-z", "--name-only", tree)
-	if err != nil {
-		return fmt.Errorf("listing committed rendered directories:\n%w", err)
-	}
-
-	for _, path := range strings.Split(dirs, "\x00") {
-		parts := strings.Split(path, "/")
-		if len(parts) == 2 && len(parts[0]) == 1 {
-			if err := fileutils.MkdirAll(env.FS(), filepath.Join(baseline, filepath.FromSlash(path))); err != nil {
-				return fmt.Errorf("creating committed render directory:\n%w", err)
-			}
-		}
 	}
 
 	return nil
@@ -161,11 +137,12 @@ func prepareRenderWithBaseline(
 		}
 	}
 
-	options.baselineDir = ""
-	if len(names) > 0 || (options.CleanStale && len(env.Config().LocklessComponents) > 0) {
+	baselineDir := ""
+
+	if len(names) > 0 {
 		var err error
 
-		options.baselineDir, err = snapshotRenderBaseline(env, stagingDir, options.OutputDir, names, options.CleanStale)
+		baselineDir, err = snapshotRenderBaseline(env, stagingDir, options.OutputDir, names)
 		if err != nil {
 			return nil, fmt.Errorf("snapshotting committed rendered output:\n%w", err)
 		}
@@ -174,7 +151,7 @@ func prepareRenderWithBaseline(
 	prepared := parallelPrepare(env, processor, comps, stagingDir, options, results)
 	for _, prep := range prepared {
 		if prep.lockless {
-			prep.baselineDir, _ = components.RenderedSpecDir(options.baselineDir, prep.comp.GetName())
+			prep.baselineDir, _ = components.RenderedSpecDir(baselineDir, prep.comp.GetName())
 		}
 	}
 
