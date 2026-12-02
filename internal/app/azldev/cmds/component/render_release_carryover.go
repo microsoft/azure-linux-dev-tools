@@ -48,6 +48,11 @@ func normalizeProcessedAutoreleaseBase(
 		return fmt.Errorf("reading migration Release:\n%w", err)
 	}
 
+	release, err = renderSpecAutoreleaseValue(opened, release)
+	if err != nil {
+		return err
+	}
+
 	history, err := openRenderNEVRHistory(env, filepath.Dir(dir), filepath.Join(update.repoRoot, update.path))
 	if err != nil {
 		return fmt.Errorf("reading autorelease migration history:\n%w", err)
@@ -124,12 +129,8 @@ func rewriteRenderAutorelease(content []byte, update releaseUpdate) ([]byte, err
 		return nil, err
 	}
 
-	for pkg, release := range tags {
-		if sources.ReleaseUsesAutorelease(release) {
-			if err := opened.UpdateExistingTagFunc(pkg, "Release", update); err != nil {
-				return nil, fmt.Errorf("updating autorelease base for %s:\n%w", describeReleasePackage(pkg), err)
-			}
-		}
+	if err := updateRenderAutorelease(opened, tags, update); err != nil {
+		return nil, err
 	}
 
 	var result bytes.Buffer

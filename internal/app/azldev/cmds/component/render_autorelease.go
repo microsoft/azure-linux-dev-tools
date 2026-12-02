@@ -4,9 +4,131 @@
 package component
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
+
+	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/sources"
+	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/spec"
 )
+
+var (
+	renderReleaseMacro = regexp.MustCompile(`^%(?:\{\??([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$`)
+	renderMacroLine    = regexp.MustCompile(
+		`^[ \t]*%(?:global|define)[ \t]+([A-Za-z_][A-Za-z0-9_]*)(?:\([^)]*\))?[ \t]+(.*)$`)
+	errNoRenderAutoreleaseAlias = errors.New("no one-level autorelease alias")
+)
+
+type renderAutoreleaseAlias struct {
+	line          int
+	prefix, value string
+}
+
+// findRenderAutoreleaseAlias follows only a single Release macro reference.
+// It never follows another alias or rewrites an unrelated macro definition.
+func findRenderAutoreleaseAlias(opened *spec.Spec, release string) (*renderAutoreleaseAlias, error) {
+	macro := renderReleaseMacro.FindStringSubmatch(strings.TrimSpace(release))
+	if macro == nil || sources.ReleaseUsesAutorelease(release) {
+		return nil, errNoRenderAutoreleaseAlias
+	}
+
+	name := macro[1] + macro[2]
+	count, usesAutorelease := 0, false
+
+	var alias *renderAutoreleaseAlias
+
+	inChangelog := false
+
+	err := opened.Visit(func(ctx *spec.Context) error {
+		if ctx.CurrentSection.SectName == "%changelog" {
+			inChangelog = true
+		}
+
+		if inChangelog || ctx.RawLine == nil {
+			return nil
+		}
+
+		line := *ctx.RawLine
+
+		match := renderMacroLine.FindStringSubmatchIndex(line)
+		if match == nil || line[match[2]:match[3]] != name {
+			return nil
+		}
+
+		count++
+		alias = &renderAutoreleaseAlias{
+			line: ctx.CurrentLineNum, prefix: line[:match[4]], value: line[match[4]:match[5]],
+		}
+		usesAutorelease = usesAutorelease || sources.ReleaseUsesAutorelease(alias.value)
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("finding Release macro %#q:\n%w", name, err)
+	}
+
+	if !usesAutorelease {
+		return nil, errNoRenderAutoreleaseAlias
+	}
+
+	if count != 1 {
+		return nil, fmt.Errorf("'Release' macro %#q has %d definitions; autorelease base management requires one",
+			name, count)
+	}
+
+	return alias, nil
+}
+
+func renderSpecAutoreleaseValue(opened *spec.Spec, release string) (string, error) {
+	alias, err := findRenderAutoreleaseAlias(opened, release)
+	if errors.Is(err, errNoRenderAutoreleaseAlias) {
+		return release, nil
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	return alias.value, nil
+}
+
+func updateRenderAutorelease(opened *spec.Spec, tags releaseTags, update releaseUpdate) error {
+	updated := make(map[int]bool)
+
+	for pkg, release := range tags {
+		if sources.ReleaseUsesAutorelease(release) {
+			if err := opened.UpdateExistingTagFunc(pkg, "Release", update); err != nil {
+				return fmt.Errorf("updating upstream Release for %s:\n%w", describeReleasePackage(pkg), err)
+			}
+
+			continue
+		}
+
+		alias, err := findRenderAutoreleaseAlias(opened, release)
+		if errors.Is(err, errNoRenderAutoreleaseAlias) {
+			continue
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if updated[alias.line] {
+			continue
+		}
+
+		value, err := update(alias.value)
+		if err != nil {
+			return fmt.Errorf("updating indirect autorelease at line %d:\n%w", alias.line+1, err)
+		}
+
+		opened.ReplaceLine(alias.line, alias.prefix+value)
+		updated[alias.line] = true
+	}
+
+	return nil
+}
 
 func rewriteAutoreleaseArguments(release string, update releaseUpdate) (string, error) {
 	var result strings.Builder
