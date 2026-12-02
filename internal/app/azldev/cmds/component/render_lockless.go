@@ -694,7 +694,9 @@ func autoreleaseBaseUpdate(output string, omitDefault bool) releaseUpdate {
 }
 
 func stripAutoreleaseBase(release string) (string, error) {
-	return autoreleaseBaseArg.ReplaceAllString(release, ""), nil
+	return rewriteAutoreleaseArguments(release, func(arguments string) (string, error) {
+		return updateAutoreleaseBase(arguments, "", true)
+	})
 }
 
 func locklessRenderRelease(
@@ -726,8 +728,13 @@ func locklessRenderRelease(
 
 		base := 1
 
-		if matches := renderedAutoreleaseBase.FindStringSubmatch(release); matches != nil {
-			_, value, err := parseAutoreleaseBase(matches[1])
+		upstreamBase, found, err := renderAutoreleaseOption(release, "-b")
+		if err != nil {
+			return "", err
+		}
+
+		if found {
+			_, value, err := parseAutoreleaseBase(upstreamBase)
 			if err != nil {
 				return "", err
 			}
@@ -742,9 +749,7 @@ func locklessRenderRelease(
 
 var (
 	renderedAutoreleaseMarker = regexp.MustCompile(`(?m)^## RPMAUTOSPEC:[^\r\n]*autorelease`)
-	renderedAutoreleaseBase   = regexp.MustCompile(`(?:^|\s)-b(?:\s+|=)?([^\s}]*)`)
 	renderedReleaseNumber     = regexp.MustCompile(`^[0-9]+`)
-	autoreleasePrerelease     = regexp.MustCompile(`(?:^|\s)-p(?:\s|\}|$)`)
 )
 
 func carryRenderedAutorelease(
@@ -765,7 +770,13 @@ func carryRenderedAutorelease(
 	}
 
 	number := strings.TrimSpace(expanded)
-	if sources.ReleaseUsesAutorelease(committed[""]) && autoreleasePrerelease.MatchString(committed[""]) {
+
+	_, prerelease, err := renderAutoreleaseOption(committed[""], "-p")
+	if err != nil {
+		return nil, err
+	}
+
+	if prerelease {
 		number = strings.TrimPrefix(number, "0.")
 	}
 
@@ -792,16 +803,20 @@ func carryUnprocessedAutorelease(history lastRender) (releaseUpdate, error) {
 		return keepRelease, nil
 	}
 
-	matches := renderedAutoreleaseBase.FindStringSubmatch(previousRelease)
-	if matches == nil {
+	base, found, err := renderAutoreleaseOption(previousRelease, "-b")
+	if err != nil {
+		return nil, err
+	}
+
+	if !found {
 		return stripAutoreleaseBase, nil
 	}
 
-	if _, _, err := parseAutoreleaseBase(matches[1]); err != nil {
+	if _, _, err := parseAutoreleaseBase(base); err != nil {
 		return nil, fmt.Errorf("using committed autorelease base:\n%w", err)
 	}
 
-	return autoreleaseBaseUpdate(matches[1], false), nil
+	return autoreleaseBaseUpdate(base, false), nil
 }
 
 // locklessChangelog returns the content of the prepared 'changelog' file for an
@@ -1002,8 +1017,6 @@ func locklessVersionChanged(
 	return oldExpanded != newExpanded, nil
 }
 
-var autoreleaseBaseArg = regexp.MustCompile(`(^|\s)-b(?:\s+|=)?[0-9]+`)
-
 // parseAutoreleaseBase returns the positive release number at the end of output.
 func parseAutoreleaseBase(output string) (number string, value int, err error) {
 	fields := strings.Fields(output)
@@ -1027,31 +1040,9 @@ func withAutoreleaseBase(release, output string, omitDefault bool) (string, erro
 		return "", err
 	}
 
-	if omitDefault && value == 1 {
-		return autoreleaseBaseArg.ReplaceAllString(release, ""), nil
-	}
-
-	if autoreleaseBaseArg.MatchString(release) {
-		return autoreleaseBaseArg.ReplaceAllString(release, "${1}-b "+number), nil
-	}
-
-	if strings.HasPrefix(release, "%{autorelease") {
-		depth := 0
-
-		for index, char := range release {
-			switch char {
-			case '{':
-				depth++
-			case '}':
-				depth--
-				if depth == 0 {
-					return release[:index] + " -b " + number + release[index:], nil
-				}
-			}
-		}
-	}
-
-	return release + " -b " + number, nil
+	return rewriteAutoreleaseArguments(release, func(arguments string) (string, error) {
+		return updateAutoreleaseBase(arguments, number, omitDefault && value == 1)
+	})
 }
 
 func restoreRenderChangelog(upstream, previous []byte, editor spec.EditorMode) ([]byte, error) {

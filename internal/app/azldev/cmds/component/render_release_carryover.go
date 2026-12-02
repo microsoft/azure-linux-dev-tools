@@ -87,8 +87,13 @@ func migrationAutoreleaseBase(release, unbased string) (string, error) {
 	// leading integer into '-b'; a missing base represents one.
 	current := 1
 
-	if matches := renderedAutoreleaseBase.FindStringSubmatch(release); matches != nil {
-		_, value, err := parseAutoreleaseBase(matches[1])
+	upstreamBase, found, err := renderAutoreleaseOption(release, "-b")
+	if err != nil {
+		return "", err
+	}
+
+	if found {
+		_, value, err := parseAutoreleaseBase(upstreamBase)
 		if err != nil {
 			return "", err
 		}
