@@ -575,13 +575,7 @@ func prepareLocklessRelease(
 		return carryStaticRenderRelease(env, opened, upstream, history, editor)
 	}
 
-	for pkg := range upstream {
-		if err := opened.UpdateExistingTagFunc(pkg, "Release", update); err != nil {
-			return fmt.Errorf("updating upstream Release for %s:\n%w", describeReleasePackage(pkg), err)
-		}
-	}
-
-	return nil
+	return updateRenderAutorelease(opened, upstream, update)
 }
 
 func carryLocklessInlineChangelog(
@@ -767,14 +761,24 @@ func carryRenderedAutorelease(
 		return nil, fmt.Errorf("expanding committed Release:\n%w", err)
 	}
 
-	committed, err := committedReleaseTags(history, spec.EditorLegacy)
+	previous, err := spec.OpenSpec(strings.NewReader(history.spec), spec.WithEditor(spec.EditorLegacy))
+	if err != nil {
+		return nil, fmt.Errorf("parsing committed autorelease spec:\n%w", err)
+	}
+
+	committed, err := singleReleaseTags(previous)
 	if err != nil {
 		return nil, err
 	}
 
 	number := strings.TrimSpace(expanded)
 
-	_, prerelease, err := renderAutoreleaseOption(committed[""], "-p")
+	release, err := renderSpecAutoreleaseValue(previous, committed[""])
+	if err != nil {
+		return nil, err
+	}
+
+	_, prerelease, err := renderAutoreleaseOption(release, "-p")
 	if err != nil {
 		return nil, err
 	}
@@ -804,6 +808,11 @@ func carryUnprocessedAutorelease(history lastRender) (releaseUpdate, error) {
 
 	if !history.autorelease {
 		return keepRelease, nil
+	}
+
+	previousRelease, err = renderSpecAutoreleaseValue(previous, previousRelease)
+	if err != nil {
+		return nil, err
 	}
 
 	base, found, err := renderAutoreleaseOption(previousRelease, "-b")

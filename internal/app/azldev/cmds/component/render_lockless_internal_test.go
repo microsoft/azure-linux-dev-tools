@@ -597,6 +597,7 @@ type renderAutospecStub struct {
 	err    error
 	base   string
 	expand func(string, string) (string, error)
+	uses   func(string) (bool, error)
 	// version, if set, expands Version for the spec in the given directory.
 	version func(dir string) (string, error)
 	// onUpstreamQuery, if set, runs before each query against the upstream checkout.
@@ -604,6 +605,10 @@ type renderAutospecStub struct {
 }
 
 func (s *renderAutospecStub) UsesAutorelease(ctx context.Context, dir, filename string) (bool, error) {
+	if s.uses != nil {
+		return s.uses(dir)
+	}
+
 	factory, ok := ctx.(opctx.FileSystemFactory)
 	if !ok {
 		return false, errors.New("test autorelease detection requires a filesystem")

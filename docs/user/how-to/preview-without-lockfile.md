@@ -419,6 +419,22 @@ expression. For example, adding `-b 9` to
 Rendering preserves the conditional fallback and leaves base-like text in other
 macro arguments untouched when reading, replacing, or removing the base.
 
+If `Release:` is a single macro reference, such as `%{rel}`, `%rel`, or
+`%{?rel}`, lockless rendering also checks that macro's `%global` or `%define`
+definition in the same spec. If the definition directly contains autorelease,
+base handling reads and updates `-b` there, leaving the `Release:` reference
+and other definitions unchanged:
+
+```spec
+%global rel %{autorelease -b 7 -e test}
+Release: %{rel}
+```
+
+Only one level is followed; chains of aliases and values such as
+`%{rel}.extra` are not followed. Multiple definitions of the referenced
+autorelease macro fail rather than choosing one. This also applies to
+render-style `prepare-sources`; lock-file-based operations are unchanged.
+
 The last commit touching the component output is the **last render commit**.
 The renderer fully loads TOML, including includes and component defaults, at
 that commit and at the current project commit to compare `spec.upstream-commit`.

@@ -198,6 +198,15 @@ Base handling is scoped to the autorelease invocation. For example,
 `%{?autorelease:%{autorelease -b 9}}%{!?autorelease:1%{?dist}}`.
 Preserve the conditional fallback and base-like text in other macro arguments.
 
+For base management, a `Release:` value that is a single macro reference
+(`%{rel}`, `%rel`, or `%{?rel}`) may point to a `%global` or `%define` in the
+same spec. If that definition directly contains autorelease, read and update
+`-b` in the definition, preserving the reference and unrelated definitions.
+Follow only one level of indirection, not alias chains or expressions such as
+`%{rel}.extra`. Multiple definitions of the referenced autorelease macro fail
+rather than guessing. Shared main/subpackage aliases are updated only once.
+This also applies to lockless render-style `prepare-sources`, not locked operations.
+
 All lockless render comparisons, including `--check-only`, no-change decisions, and NEVR
 validation, use output committed at `HEAD`. Never use staged, unstaged, or
 untracked rendered files as the previous lockless output. Locked renders retain

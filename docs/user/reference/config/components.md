@@ -133,6 +133,13 @@ comments, unused definitions, or inactive branches as autorelease use. Detection
 does not rewrite aliases or change how `-b` values are read or updated.
 Lock-file-based components retain their existing Release-tag checks.
 
+Separately, lockless render base management follows one level of indirection:
+when `Release:` is a single macro reference and its unique `%global` or
+`%define` definition in the same spec directly contains autorelease, `-b` is
+read and updated in that definition. The reference itself stays unchanged.
+Alias chains are not followed. See the
+[lockless rendering workflow](../../how-to/preview-without-lockfile.md#render-and-commit-a-component).
+
 Most components use `auto` (the default) and need no release configuration. Examples:
 
 ```toml
