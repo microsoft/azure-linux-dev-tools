@@ -371,8 +371,12 @@ and containing `autorelease` on that same line, a `%autorelease` upstream spec
 with an unchanged version first expands the committed `Release:` with host
 `rpmspec`, using a temporary copy of the committed dist-git files. Its leading
 integer is the current release, `C` (for example, `9.fc43` gives `C = 9`).
+If the committed `%autorelease` invocation uses `-p`, its leading `0.` prerelease
+prefix is ignored when extracting `C`: `0.9.rc1.fc43` gives `C = 9`, not zero.
 Before publishing, render calculates the next release `N` in temporary filtered
-dist-git history with all `%autorelease` bases removed. It sets
+dist-git history with all `%autorelease` bases removed, using
+`rpmautospec calculate-release --number-only` without processing the spec or
+generating its changelog. It sets
 `-b max(1, C - N + 2)`, omitting `-b` when the result is one. Since `N` includes
 the upcoming render commit, this offsets the preceding history so that the
 migration commit produces at least `C + 1`, without double-counting that history.

@@ -725,6 +725,7 @@ var (
 	renderedAutoreleaseMarker = regexp.MustCompile(`(?m)^## RPMAUTOSPEC:[^\r\n]*autorelease`)
 	renderedAutoreleaseBase   = regexp.MustCompile(`(?:^|\s)-b(?:\s+|=)?([^\s}]*)`)
 	renderedReleaseNumber     = regexp.MustCompile(`^[0-9]+`)
+	autoreleasePrerelease     = regexp.MustCompile(`(?:^|\s)-p(?:\s|\}|$)`)
 )
 
 func carryRenderedAutorelease(
@@ -739,7 +740,17 @@ func carryRenderedAutorelease(
 		return nil, fmt.Errorf("expanding committed Release:\n%w", err)
 	}
 
-	base := renderedReleaseNumber.FindString(strings.TrimSpace(expanded))
+	committed, err := committedReleaseTags(history, spec.EditorLegacy)
+	if err != nil {
+		return nil, err
+	}
+
+	number := strings.TrimSpace(expanded)
+	if sources.ReleaseUsesAutorelease(committed[""]) && autoreleasePrerelease.MatchString(committed[""]) {
+		number = strings.TrimPrefix(number, "0.")
+	}
+
+	base := renderedReleaseNumber.FindString(number)
 	if _, _, err := parseAutoreleaseBase(base); err != nil {
 		return nil, fmt.Errorf("using committed Release %#q as autorelease base:\n%w", expanded, err)
 	}
