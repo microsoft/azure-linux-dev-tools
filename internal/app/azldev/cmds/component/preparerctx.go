@@ -29,6 +29,7 @@ func gitRepoPreparerOptionsForMode(
 		return []sources.PreparerOption{
 			sources.WithGitRepo(env, nil, ""),
 			sources.WithoutLockfileHistory(),
+			sources.WithAutoreleaseDetection(env),
 		}
 	}
 

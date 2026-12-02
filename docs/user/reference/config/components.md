@@ -126,6 +126,13 @@ The `[components.<name>.release]` section controls how azldev manages the Releas
 | `static` | Explicitly declares the spec uses a static integer release. Bumps it by the synthetic commit count only when the Release tag is an integer, optionally followed by `%{?dist}` or `%{dist}`. Non-integer or other non-standard Release values (for example, `%{pkg_release}`) require `manual` or an overlay. |
 | `manual` | Skips all automatic Release manipulation. Use for components that manage their own release numbering (e.g. kernel). |
 
+For lockless components, detection uses RPM to expand the source package's
+`Release` with a temporary `%autorelease` marker, following rpmautospec's parser
+approach. This detects active aliases and conditional macros without treating
+comments, unused definitions, or inactive branches as autorelease use. Detection
+does not rewrite aliases or change how `-b` values are read or updated.
+Lock-file-based components retain their existing Release-tag checks.
+
 Most components use `auto` (the default) and need no release configuration. Examples:
 
 ```toml

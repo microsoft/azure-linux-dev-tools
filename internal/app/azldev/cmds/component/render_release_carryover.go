@@ -235,12 +235,12 @@ func committedMainUsesAutorelease(history lastRender, editor spec.EditorMode) (b
 		return false, fmt.Errorf("parsing committed release spec:\n%w", err)
 	}
 
-	release, err := previous.GetLastTag("", "Release")
+	_, err = previous.GetLastTag("", "Release")
 	if err != nil {
 		return false, fmt.Errorf("reading committed Release:\n%w", err)
 	}
 
-	return sources.ReleaseUsesAutorelease(release), nil
+	return history.autorelease, nil
 }
 
 // staticRenderHistory resolves a committed '%autorelease' render for an
@@ -248,10 +248,10 @@ func committedMainUsesAutorelease(history lastRender, editor spec.EditorMode) (b
 // unchanged, every committed '%autorelease' 'Release' tag is replaced by the
 // calculated release; the '%autochangelog' is expanded in either case.
 func staticRenderHistory(
-	env *azldev.Env, autospec renderAutorelease, dir, name, release string, history lastRender,
+	env *azldev.Env, autospec renderAutorelease, dir, name string, autorelease bool, history lastRender,
 	versionChanged bool, editor spec.EditorMode,
 ) (resolved lastRender, err error) {
-	if history.spec == "" || env.DryRun() || sources.ReleaseUsesAutorelease(release) {
+	if history.spec == "" || env.DryRun() || autorelease {
 		return history, nil
 	}
 
@@ -269,7 +269,7 @@ func staticRenderHistory(
 			return history, err
 		}
 
-		if !sources.ReleaseUsesAutorelease(committed[""]) {
+		if !history.autorelease {
 			return history, nil
 		}
 	}
@@ -380,7 +380,7 @@ func carryStaticRenderRelease(
 	env *azldev.Env, working *spec.Spec, upstream releaseTags,
 	history lastRender, editor spec.EditorMode,
 ) error {
-	if history.spec == "" || sources.ReleaseUsesAutorelease(upstream[""]) || env.DryRun() {
+	if history.spec == "" || env.DryRun() {
 		return nil
 	}
 

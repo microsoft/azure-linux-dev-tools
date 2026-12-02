@@ -98,6 +98,8 @@ func TestFinishLocklessRender_AutoreleaseChangelog(t *testing.T) {
 				lockless: true, update: update,
 				baselineDir: testRenderOutputDir,
 			}
+
+			stubRenderAutoreleaseDetection(t, env)
 			changed, err := finishComponentRender(env.Env, prep,
 				map[string]*sources.ComponentMockResult{"curl": {}}, "/staging", true, testCase.checkOnly, false)
 			require.NoError(t, err)
@@ -168,6 +170,7 @@ func TestFinishAutoreleaseChangelog_MessageDetection(t *testing.T) {
 			env.CmdFactory.RunAndGetOutputHandler = func(_ *exec.Cmd) (string, error) {
 				return renderTestAuthorIdentity, nil
 			}
+			stubRenderAutoreleaseDetection(t, env)
 			changed, err := finishLocklessSpec(env.Env, path, update, true, false)
 			content, readErr := fileutils.ReadFile(env.FS(), testRenderStagingDir+"/changelog")
 			require.NoError(t, readErr)
