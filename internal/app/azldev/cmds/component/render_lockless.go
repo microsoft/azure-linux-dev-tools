@@ -714,11 +714,30 @@ func locklessRenderRelease(
 		return nil, fmt.Errorf("calculating upstream release base:\n%w", err)
 	}
 
-	if _, _, err := parseAutoreleaseBase(calculated); err != nil {
+	_, number, err := parseAutoreleaseBase(calculated)
+	if err != nil {
 		return nil, err
 	}
 
-	return autoreleaseBaseUpdate(calculated, true), nil
+	return func(release string) (string, error) {
+		if !sources.ReleaseUsesAutorelease(release) {
+			return release, nil
+		}
+
+		base := 1
+
+		if matches := renderedAutoreleaseBase.FindStringSubmatch(release); matches != nil {
+			_, value, err := parseAutoreleaseBase(matches[1])
+			if err != nil {
+				return "", err
+			}
+
+			base = value
+		}
+
+		// '--number-only' excludes the upstream '-b' adjustment.
+		return withAutoreleaseBase(release, strconv.Itoa(number+(base-1)), true)
+	}, nil
 }
 
 var (

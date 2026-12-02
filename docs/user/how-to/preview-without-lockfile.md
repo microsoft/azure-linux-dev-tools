@@ -344,9 +344,9 @@ same name; it keeps its upstream value when the committed render has no static
 `Release:` for that subpackage. Committed subpackages that no longer exist
 upstream are ignored. No temporary release-bump probe is performed.
 
-For a `%autorelease` upstream main `Release:`, the base is derived from the
-committed main `Release:` as described below and applied as `-b` to every
-`%autorelease` `Release:` tag, including subpackages, preserving each tag's
+For a `%autorelease` upstream main `Release:` with an unchanged version, the base
+is derived from the committed main `Release:` as described below and applied as
+`-b` to every `%autorelease` `Release:` tag, including subpackages, preserving each tag's
 other options. Static subpackage `Release:` values in such a spec are left as
 supplied by upstream.
 
@@ -360,10 +360,16 @@ handling) with that concrete release, which becomes the baseline for the normal
 static bump; the old `%autorelease` macro is never restored. A changed version
 starts from the new upstream release without calculating the committed release.
 
-For an initial `%autorelease` render, it calculates the numeric upstream release
-and adds or replaces the macro's `-b` parameter. This rpmautospec operation runs
+For an initial `%autorelease` render, it calculates the raw upstream counter `N`
+using `rpmautospec calculate-release --number-only`. For each `%autorelease`
+`Release:` tag independently, it sets `-b` to `N + B - 1`, where `B` is that tag's
+upstream `-b` value or one if omitted. The number-only result excludes both the
+`-b` adjustment and the `-p` prefix, so this preserves the upstream base offset
+without treating the prerelease prefix as part of the counter. For example,
+`N = 10` with `%autorelease -p -b 30` becomes `%autorelease -p -b 39`.
+This rpmautospec operation runs
 on the host; it does not preprocess or rewrite the spec. Any version change
-uses this same calculated upstream base, whether or not the committed output
+uses this same per-tag calculation, whether or not the committed output
 was processed by rpmautospec.
 
 For an existing output whose spec has a line starting with `## RPMAUTOSPEC:`
