@@ -118,6 +118,13 @@ func TestSkillDocumentUsesBindings(t *testing.T) {
 	// The resolved binding values, not azldev's defaults, appear in the rendered body.
 	assert.Contains(t, doc, "build/locks/<name>.lock")
 	assert.Contains(t, doc, "build/specs/")
+
+	for _, withoutLockfile := range []bool{false, true} {
+		removeDoc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-remove-component", params)
+		require.NoError(t, err)
+		assert.Contains(t, removeDoc, "lockless directories are never")
+		assert.Contains(t, removeDoc, "unlisted names follow locked cleanup rules")
+	}
 }
 
 func TestUpdateComponentSkillStagesRenderedOutputBeforeAmend(t *testing.T) {
@@ -320,6 +327,8 @@ func TestSkillsDocumentLocklessRender(t *testing.T) {
 	assert.Contains(t, doc, "Follow only one level of indirection, not alias chains")
 	assert.Contains(t, doc, "preserving the reference and unrelated definitions")
 	assert.Contains(t, doc, "Shared main/subpackage aliases are updated only once")
+	assert.Contains(t, doc, "Lockless-only rendering ignores `--clean-stale`")
+	assert.Contains(t, doc, "never reported as stale or removed by cleanup")
 	assert.Contains(t, doc, "use overlays to remove or comment out the extra `Release:` lines")
 	assert.Contains(t, doc, "`Release:` values are not carried over or checked for duplicate tags")
 	assert.Contains(t, doc, "base only when the version is unchanged")

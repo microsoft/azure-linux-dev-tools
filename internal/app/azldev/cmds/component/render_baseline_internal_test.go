@@ -50,8 +50,6 @@ func TestSnapshotRenderBaselineUsesPrivateCommittedIndex(t *testing.T) {
 			return "project-tree", nil
 		case slices.Contains(cmd.Args, "--full-tree"):
 			return "040000 tree rendered-tree\tspecs\x00", nil
-		case slices.Contains(cmd.Args, "-d"):
-			return "c\x00c/curl\x00o\x00o/orphan\x00", nil
 		default:
 			assert.Equal(t, []string{
 				"git", "-C", renderTestProjectRoot, "--literal-pathspecs",
@@ -94,7 +92,7 @@ func TestSnapshotRenderBaselineUsesPrivateCommittedIndex(t *testing.T) {
 			[]byte("committed"), fileperms.PublicFile)
 	}
 
-	got, err := snapshotRenderBaseline(env.Env, "/staging", "/project/specs", []string{"curl"}, true)
+	got, err := snapshotRenderBaseline(env.Env, "/staging", "/project/specs", []string{"curl"})
 	require.NoError(t, err)
 	assert.Equal(t, baseline, got)
 	assert.Equal(t, []string{"read-tree", "checkout-index"}, commands)
@@ -107,7 +105,7 @@ func TestSnapshotRenderBaselineUsesPrivateCommittedIndex(t *testing.T) {
 	assert.Equal(t, "uncommitted", string(content))
 	orphans, err := findOrphanRenderedDirs(env.TestFS, got, []string{"curl"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"o/orphan"}, orphans)
+	assert.Empty(t, orphans)
 }
 
 func TestRenderComparisonUsesLockModeBaseline(t *testing.T) {
@@ -195,6 +193,7 @@ func TestRenderComparisonUsesLockModeBaseline(t *testing.T) {
 func TestLockedRenderSkipsCommittedBaseline(t *testing.T) {
 	env := testutils.NewTestEnv(t)
 	env.AddUpstreamComponent(t, "curl")
+	env.Config.LocklessComponents = map[string]bool{"orphan": true}
 
 	originalOpen := openRenderRepo
 	openRenderRepo = func(*azldev.Env) (*git.Repo, string, error) {
@@ -222,13 +221,13 @@ func TestLockedRenderSkipsCommittedBaseline(t *testing.T) {
 
 	_, err := RenderComponents(env.Env, &RenderOptions{
 		ComponentFilter: components.ComponentFilter{IncludeAllComponents: true, SkipLockValidation: true},
-		OutputDir:       "/rendered", OutputDirExplicit: true,
+		OutputDir:       "/rendered", OutputDirExplicit: true, CleanStale: true, Force: true,
 	})
 	require.NoError(t, err)
 	assert.True(t, prepared)
 }
 
-func TestRenderOrphanBaselinesByLockMode(t *testing.T) {
+func TestRenderOrphanCleanupByLockMode(t *testing.T) {
 	for _, lockless := range []bool{false, true} {
 		for _, state := range []string{"uncommitted", "committed", changeTypeDeleted} {
 			t.Run(fmt.Sprintf("lockless=%t/%s", lockless, state), func(t *testing.T) {
@@ -246,13 +245,13 @@ func TestRenderOrphanBaselinesByLockMode(t *testing.T) {
 
 				options := &RenderOptions{
 					ComponentFilter: components.ComponentFilter{IncludeAllComponents: true},
-					OutputDir:       "/output", baselineDir: "/committed", CleanStale: true,
+					OutputDir:       "/output", CleanStale: true,
 				}
 				err := checkOnlyRenderResult(env.Env, options, nil, nil)
 
 				wantOrphan := state != changeTypeDeleted
 				if lockless {
-					wantOrphan = state != "uncommitted"
+					wantOrphan = false
 				}
 
 				if wantOrphan {
@@ -261,11 +260,92 @@ func TestRenderOrphanBaselinesByLockMode(t *testing.T) {
 					require.NoError(t, err)
 				}
 
-				require.NoError(t, pruneOrphanRenderedDirs(env.Env, "/output", "/committed", nil))
+				require.NoError(t, pruneOrphanRenderedDirs(env.Env, "/output", nil))
 				exists, err := fileutils.DirExists(env.TestFS, "/output/o/orphan")
 				require.NoError(t, err)
 				assert.Equal(t, state != changeTypeDeleted && !wantOrphan, exists)
 			})
 		}
+	}
+}
+
+func TestRenderOrphanCleanupPreservesLocklessDirectoriesAndAliases(t *testing.T) {
+	env := testutils.NewTestEnv(t)
+
+	env.Config.LocklessComponents = map[string]bool{"libxml++": true}
+	for _, path := range []string{"l/libxml++", "l/libxml%2B%2B", "l/locked-orphan", "c/curl"} {
+		require.NoError(t, fileutils.WriteFile(env.FS(), "/output/"+path+"/keep",
+			[]byte(path), fileperms.PublicFile))
+	}
+
+	orphans, err := findRenderOrphanDirs(env.Env, "/output", []string{"curl"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"l/locked-orphan"}, orphans)
+	require.NoError(t, pruneOrphanRenderedDirs(env.Env, "/output", []string{"curl"}))
+
+	for _, path := range []string{"l/libxml++", "l/libxml%2B%2B", "c/curl"} {
+		content, err := fileutils.ReadFile(env.FS(), "/output/"+path+"/keep")
+		require.NoError(t, err)
+		assert.Equal(t, path, string(content))
+	}
+}
+
+func TestRenderLocklessOnlyIgnoresCleanStale(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		all, custom bool
+	}{
+		{name: "single component"},
+		{name: "custom output without force", all: true, custom: true},
+		{name: "all lockless components", all: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			env := testutils.NewTestEnv(t)
+			env.AddUpstreamComponent(t, "curl")
+			env.Config.LocklessComponents = map[string]bool{"curl": true}
+			env.Config.Project.RenderedSpecsDir = "/project/rendered"
+			require.NoError(t, fileutils.WriteFile(env.FS(), "/project/rendered/o/old/keep",
+				[]byte("preserve output"), fileperms.PublicFile))
+			_, repo, _ := testNativeRepoWithCommits(t, []testRepoCommit{{files: map[string][]byte{
+				"README": []byte("project"),
+			}}})
+			originalOpen, originalPreparer := openRenderRepo, newSourcePreparer
+			openRenderRepo = func(*azldev.Env) (*git.Repo, string, error) {
+				return repo, renderTestProjectRoot, nil
+			}
+			prepared := false
+			newSourcePreparer = func(
+				_ sourceproviders.SourceManager, _ opctx.FS, _ opctx.EventListener, _ opctx.DryRunnable,
+				_ ...sources.PreparerOption,
+			) (sources.SourcePreparer, error) {
+				return &renderModeObservingPreparer{
+					observe: func(components.Component) { prepared = true },
+					err:     errors.New("stop after observing source preparation"),
+				}, nil
+			}
+
+			t.Cleanup(func() {
+				openRenderRepo = originalOpen
+				newSourcePreparer = originalPreparer
+			})
+
+			filter := components.ComponentFilter{
+				IncludeAllComponents: testCase.all, SkipLockValidation: true,
+			}
+			if !testCase.all {
+				filter.ComponentNamePatterns = []string{"curl"}
+			}
+
+			_, err := RenderComponents(env.Env, &RenderOptions{
+				ComponentFilter: filter, OutputDir: "/project/rendered",
+				OutputDirExplicit: testCase.custom, CleanStale: true,
+			})
+			require.NoError(t, err)
+			assert.True(t, prepared)
+
+			content, err := fileutils.ReadFile(env.FS(), "/project/rendered/o/old/keep")
+			require.NoError(t, err)
+			assert.Equal(t, "preserve output", string(content))
+		})
 	}
 }
