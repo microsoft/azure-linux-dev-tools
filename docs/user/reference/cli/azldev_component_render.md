@@ -70,15 +70,15 @@ Unchanged local non-autorelease components must manually update Release and chan
 Local autorelease components can use --no-change-rebuild to record a timestamp.
 Output must be inside the project repository.
 
-When rendering all components (-a), the --clean-stale flag prunes orphan
-rendered-spec directories (per-component dirs that no longer correspond to
-any component in the project config). Per-component dirs that ARE in config
-are overwritten in place by the render itself; this means each render's
-result table compares working output for locked components and HEAD for lockless components.
-Top-level non-component siblings (e.g. a hand-placed README.md) are
-preserved. When using a custom output directory (--output-dir), --force is
-required alongside --clean-stale as a safety measure. This flag is only
-valid with -a.
+When rendering all components (-a), --clean-stale prunes orphan locked
+rendered-spec directories (directories with no configured component).
+Lockless directories are never reported as stale or removed by this flag,
+including in --check-only mode. Lockless-only selections ignore --clean-stale.
+Configured components are overwritten by the render itself; the result table
+compares working output for locked components and HEAD for lockless components.
+Top-level non-component siblings (e.g. a hand-placed README.md) are preserved.
+For locked renders, --clean-stale requires -a and, with a custom --output-dir,
+--force as a safety measure.
 
 ```
 azldev component render [flags]
@@ -101,8 +101,8 @@ azldev component render [flags]
 
 ```
   -a, --all-components[=true|false]         Include all components
-      --check-only[=true|false]             render to a staging area and compare against existing output (committed at HEAD for lockless components) without modifying the output directory. Exits 0 when nothing would change and 1 when any component would drift. With -a + --clean-stale, also fails on orphan rendered-spec directories. Intended for CI gates.
-      --clean-stale[=true|false]            prune rendered-spec directories that no longer correspond to a configured component (only with -a; requires -f with -o). Top-level non-component siblings are preserved.
+      --check-only[=true|false]             render to a staging area and compare against existing output (committed at HEAD for lockless components) without modifying the output directory. Exits 0 when nothing would change and 1 when any component would drift. With -a + --clean-stale, also fails on orphan locked rendered-spec directories. Intended for CI gates.
+      --clean-stale[=true|false]            prune locked rendered-spec directories that no longer correspond to a configured component (only with -a; requires -f with -o). Top-level non-component siblings are preserved. Ignored for lockless components.
       --commit-message string               changelog text for lockless release entries, instead of text detected from project commits; upstream changes are still appended
   -p, --component stringArray               Component name pattern
   -g, --component-group stringArray         Component group name
