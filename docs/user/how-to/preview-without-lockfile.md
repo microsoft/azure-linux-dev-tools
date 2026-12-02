@@ -404,6 +404,13 @@ and removes any existing working base option, using the `%autorelease` default.
 Other macro options are preserved. Unchanged-version modern output still carries
 an explicitly committed `-b 1` as-is.
 
+Base options belong to the autorelease invocation, not the surrounding Release
+expression. For example, adding `-b 9` to
+`%{?autorelease}%{!?autorelease:1%{?dist}}` produces
+`%{?autorelease:%{autorelease -b 9}}%{!?autorelease:1%{?dist}}`.
+Rendering preserves the conditional fallback and leaves base-like text in other
+macro arguments untouched when reading, replacing, or removing the base.
+
 The last commit touching the component output is the **last render commit**.
 The renderer fully loads TOML, including includes and component defaults, at
 that commit and at the current project commit to compare `spec.upstream-commit`.

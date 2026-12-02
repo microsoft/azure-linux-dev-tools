@@ -67,13 +67,20 @@ func TestRenderHistoryRepo_RenderedDist(t *testing.T) {
 }
 
 func TestRenderHistoryRepo_ReleaseWithoutBase(t *testing.T) {
-	for _, options := range []string{"", " -p"} {
-		t.Run("options="+options, func(t *testing.T) {
+	for _, testCase := range []struct{ release, want string }{
+		{"%autorelease -b 9 -e test", "%autorelease -e test"},
+		{"%autorelease -b 9 -p -e test", "%autorelease -p -e test"},
+		{
+			"%{?autorelease:%{autorelease -b 9 -p -e test}}%{!?autorelease:1%{?dist}}",
+			"%{?autorelease:%{autorelease -p -e test}}%{!?autorelease:1%{?dist}}",
+		},
+	} {
+		t.Run(testCase.release, func(t *testing.T) {
 			env := testutils.NewTestEnv(t)
 
 			const filename = "curl.spec"
 
-			content := withDevelSubpackage(renderTestSpec("1", "%autorelease -b 9"+options+" -e test", ""),
+			content := withDevelSubpackage(renderTestSpec("1", testCase.release, ""),
 				"7.static")
 			require.NoError(t, fileutils.WriteFile(env.FS(), testRenderStagingDir+"/"+filename,
 				[]byte(content), fileperms.PublicFile))
@@ -112,7 +119,7 @@ func TestRenderHistoryRepo_ReleaseWithoutBase(t *testing.T) {
 				case "hash-object":
 					rewritten, err := fileutils.ReadFile(env.FS(), cmd.Args[len(cmd.Args)-1])
 					require.NoError(t, err)
-					assert.Contains(t, string(rewritten), "Release: %autorelease"+options+" -e test\n")
+					assert.Contains(t, string(rewritten), "Release: "+testCase.want+"\n")
 					assert.Contains(t, string(rewritten), "Release: 7.static\n")
 					assert.NotContains(t, string(rewritten), "-b")
 

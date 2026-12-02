@@ -187,6 +187,11 @@ A calculated base of `1` omits `-b`, removing any working base option while pres
 other macro options. This includes legacy expansion. Unchanged-version modern output
 still carries an explicitly committed `-b 1` as-is.
 
+Base handling is scoped to the autorelease invocation. For example,
+`%{?autorelease}%{!?autorelease:1%{?dist}}` with base 9 becomes
+`%{?autorelease:%{autorelease -b 9}}%{!?autorelease:1%{?dist}}`.
+Preserve the conditional fallback and base-like text in other macro arguments.
+
 The final host `rpmdev-bumpspec -c` comment is the `--commit-message` text
 (default: detected from project commits), followed by one `- `-prefixed line per upstream change. Autorelease skips
 `rpmdev-bumpspec`. Rendering never prompts for a message. Without `--commit-message`, the text is the

@@ -1042,6 +1042,37 @@ func TestPrepareLocklessSpec_UnprocessedAutorelease(t *testing.T) {
 			working: "%autorelease -b 2", want: "%autorelease -b 43",
 			newVersion: true,
 		},
+		{
+			name: "changed version calculates conditional base", previous: "%autorelease -b 17",
+			working:    "%{?autorelease}%{!?autorelease:1%{?dist}}",
+			want:       "%{?autorelease:%{autorelease -b 42}}%{!?autorelease:1%{?dist}}",
+			newVersion: true,
+		},
+		{
+			name:       "changed version reads nested conditional base",
+			previous:   "%autorelease",
+			working:    "%{?autorelease:%{autorelease -b 2}}%{!?autorelease:1%{?dist}}",
+			want:       "%{?autorelease:%{autorelease -b 43}}%{!?autorelease:1%{?dist}}",
+			newVersion: true,
+		},
+		{
+			name:     "same version carries conditional base",
+			previous: "%{?autorelease:%{autorelease -b 17}}%{!?autorelease:1%{?dist}}",
+			working:  "%{?autorelease}%{!?autorelease:1%{?dist}}",
+			want:     "%{?autorelease:%{autorelease -b 17}}%{!?autorelease:1%{?dist}}",
+		},
+		{
+			name:     "same version carries explicit conditional default",
+			previous: "%{?autorelease:%{autorelease -b 1}}%{!?autorelease:1%{?dist}}",
+			working:  "%{?autorelease}%{!?autorelease:1%{?dist}}",
+			want:     "%{?autorelease:%{autorelease -b 1}}%{!?autorelease:1%{?dist}}",
+		},
+		{
+			name:     "same version removes conditional base",
+			previous: "%{?autorelease}%{!?autorelease:1%{?dist}}",
+			working:  "%{?autorelease:%{autorelease -b 2 -e %{suffix}}}%{!?autorelease:1%{?dist}}",
+			want:     "%{?autorelease:%{autorelease -e %{suffix}}}%{!?autorelease:1%{?dist}}",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			committed := renderTestSpec("1", testCase.previous, "%autochangelog\n")
@@ -1262,10 +1293,35 @@ func TestWithAutoreleaseBase(t *testing.T) {
 		{"%autorelease -e %{suffix}", "%autorelease -e %{suffix} -b 42", "%autorelease -e %{suffix}"},
 		{"%{autorelease}%{?dist}", "%{autorelease -b 42}%{?dist}", "%{autorelease}%{?dist}"},
 		{"%{autorelease -e %{suffix}}", "%{autorelease -e %{suffix} -b 42}", "%{autorelease -e %{suffix}}"},
+		{"%{?autorelease}", "%{?autorelease:%{autorelease -b 42}}", "%{?autorelease}"},
+		{
+			"%{?autorelease}%{!?autorelease:1%{?dist}}",
+			"%{?autorelease:%{autorelease -b 42}}%{!?autorelease:1%{?dist}}",
+			"%{?autorelease}%{!?autorelease:1%{?dist}}",
+		},
+		{
+			"%{?autorelease:%{autorelease -b=7 -p -e %{suffix}}}%{!?autorelease:1%{?dist}}",
+			"%{?autorelease:%{autorelease -b 42 -p -e %{suffix}}}%{!?autorelease:1%{?dist}}",
+			"%{?autorelease:%{autorelease -p -e %{suffix}}}%{!?autorelease:1%{?dist}}",
+		},
+		{
+			"%{autorelease -e %{?suffix:some -b 7}}%{!?autorelease:1 -b 99}",
+			"%{autorelease -e %{?suffix:some -b 7} -b 42}%{!?autorelease:1 -b 99}",
+			"%{autorelease -e %{?suffix:some -b 7}}%{!?autorelease:1 -b 99}",
+		},
+		{
+			`%{autorelease -e "test -b 7" -b7}`,
+			`%{autorelease -e "test -b 7" -b 42}`,
+			`%{autorelease -e "test -b 7"}`,
+		},
 	} {
 		got, err := withAutoreleaseBase(testCase.release, "Calculated release number: 42\n", true)
 		require.NoError(t, err)
 		assert.Equal(t, testCase.want, got)
+
+		repeated, err := withAutoreleaseBase(got, "42", true)
+		require.NoError(t, err)
+		assert.Equal(t, got, repeated)
 
 		got, err = withAutoreleaseBase(testCase.release, "Calculated release number: 1\n", true)
 		require.NoError(t, err)

@@ -30,6 +30,8 @@ func TestReleaseUsesAutorelease(t *testing.T) {
 		// Conditional forms (e.g., gnutls, keylime-agent-rust).
 		{"%{?autorelease}%{!?autorelease:1%{?dist}}", true},
 		{"%{?autorelease}", true},
+		{"%{?autorelease:%{autorelease -b 9}}%{!?autorelease:1%{?dist}}", true},
+		{"%{?autorelease:%{autorelease}}%{!?autorelease:1%{?dist}}", true},
 
 		// Conditional forms with a fallback value are NOT autorelease — the fallback
 		// means we cannot conclusively determine that autorelease is being used.
