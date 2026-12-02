@@ -16,6 +16,7 @@ import (
 func TestNormalizeProcessedAutoreleaseBase(t *testing.T) {
 	for _, testCase := range []struct {
 		name, current, unbased, want string
+		options                      string
 		modern, newVersion           bool
 	}{
 		{name: "offset preceding history", current: "9", unbased: "3", want: " -b 8"},
@@ -23,6 +24,10 @@ func TestNormalizeProcessedAutoreleaseBase(t *testing.T) {
 		{name: "history already reaches next release", current: "9", unbased: "10"},
 		{name: "history already exceeds current", current: "9", unbased: "12"},
 		{name: "first release still advances", current: "1", unbased: "1", want: " -b 2"},
+		{
+			name: "prerelease counter excludes prefix", current: "9", unbased: "Calculated release number: 3\n",
+			options: " -p", want: " -b 8",
+		},
 		{name: "modern base unchanged", current: "9", modern: true, want: " -b 9"},
 		{name: "new version keeps upstream base", current: "42", newVersion: true, want: " -b 42"},
 	} {
@@ -35,7 +40,7 @@ func TestNormalizeProcessedAutoreleaseBase(t *testing.T) {
 			}
 
 			content := withDevelSubpackage(
-				renderTestSpec(version, "%autorelease -b "+testCase.current+" -e test", "%autochangelog\n"),
+				renderTestSpec(version, "%autorelease -b "+testCase.current+testCase.options+" -e test", "%autochangelog\n"),
 				"%autorelease -b 100 -n")
 
 			const path = testRenderStagingDir + "/curl.spec"
@@ -52,7 +57,7 @@ func TestNormalizeProcessedAutoreleaseBase(t *testing.T) {
 
 			history := &fakeRenderNEVRHistory{}
 			if testCase.unbased != "" {
-				history.unbased = testSpecInfo(t, "1-"+testCase.unbased+".fc43")
+				history.unbased = testCase.unbased
 			}
 
 			opened := stubRenderNEVRHistory(t, history)
@@ -67,7 +72,7 @@ func TestNormalizeProcessedAutoreleaseBase(t *testing.T) {
 			} else {
 				assert.Equal(t, 1, *opened)
 				assert.True(t, history.removed)
-				assert.Contains(t, string(result), "Release: %autorelease"+testCase.want+" -e test\n")
+				assert.Contains(t, string(result), "Release: %autorelease"+testCase.want+testCase.options+" -e test\n")
 				assert.Contains(t, string(result), "Release: %autorelease"+testCase.want+" -n\n")
 			}
 		})

@@ -28,8 +28,8 @@ type renderNEVRHistory interface {
 	// Rendered returns the NEVR the prepared output would have once committed,
 	// with optional RPM macro definitions applied to the query.
 	Rendered(preparedDir, filename string, defines ...string) (*rpm.SpecInfo, error)
-	// RenderedWithoutBase returns the next render's NEVR with autorelease bases removed.
-	RenderedWithoutBase(preparedDir, filename string) (*rpm.SpecInfo, error)
+	// ReleaseWithoutBase returns the next render's numeric release with autorelease bases removed.
+	ReleaseWithoutBase(preparedDir, filename string) (string, error)
 	Remove() error
 }
 
@@ -245,36 +245,46 @@ func (r *renderHistoryRepo) Committed(filename string) (*rpm.SpecInfo, error) {
 }
 
 func (r *renderHistoryRepo) Rendered(preparedDir, filename string, defines ...string) (*rpm.SpecInfo, error) {
-	return r.rendered(preparedDir, filename, false, defines...)
+	if err := r.commitRendered(preparedDir, filename, false); err != nil {
+		return nil, err
+	}
+
+	return r.query(filename, defines...)
 }
 
-func (r *renderHistoryRepo) RenderedWithoutBase(preparedDir, filename string) (*rpm.SpecInfo, error) {
-	return r.rendered(preparedDir, filename, true)
+func (r *renderHistoryRepo) ReleaseWithoutBase(preparedDir, filename string) (string, error) {
+	if err := r.commitRendered(preparedDir, filename, true); err != nil {
+		return "", err
+	}
+
+	if err := r.checkout(); err != nil {
+		return "", err
+	}
+
+	return (hostRenderProcessor{env: r.env}).CalculateBaseRelease(r.env, r.dir, filename)
 }
 
-func (r *renderHistoryRepo) rendered(
-	preparedDir, filename string, withoutBase bool, defines ...string,
-) (*rpm.SpecInfo, error) {
+func (r *renderHistoryRepo) commitRendered(preparedDir, filename string, withoutBase bool) error {
 	// Stage the prepared output (git skips its '.git') as the next render commit.
 	if _, err := r.git("--work-tree="+preparedDir, "add", "-A"); err != nil {
-		return nil, fmt.Errorf("staging prepared output:\n%w", err)
+		return fmt.Errorf("staging prepared output:\n%w", err)
 	}
 
 	if withoutBase {
 		if err := r.stageWithoutAutoreleaseBase(preparedDir, filename); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
 	tree, err := r.git("write-tree")
 	if err != nil {
-		return nil, fmt.Errorf("writing prepared output tree:\n%w", err)
+		return fmt.Errorf("writing prepared output tree:\n%w", err)
 	}
 
 	previous := ""
 	if r.tip != "" {
 		if previous, err = r.git("rev-parse", r.tip+"^{tree}"); err != nil {
-			return nil, fmt.Errorf("reading committed tree:\n%w", err)
+			return fmt.Errorf("reading committed tree:\n%w", err)
 		}
 	}
 
@@ -290,17 +300,17 @@ func (r *renderHistoryRepo) rendered(
 
 		commit, err := r.git(append(args, tree)...)
 		if err != nil {
-			return nil, fmt.Errorf("committing prepared output:\n%w", err)
+			return fmt.Errorf("committing prepared output:\n%w", err)
 		}
 
 		if _, err := r.git("update-ref", "HEAD", commit); err != nil {
-			return nil, fmt.Errorf("updating dist-git history branch:\n%w", err)
+			return fmt.Errorf("updating dist-git history branch:\n%w", err)
 		}
 
 		r.tip = commit
 	}
 
-	return r.query(filename, defines...)
+	return nil
 }
 
 func (r *renderHistoryRepo) stageWithoutAutoreleaseBase(preparedDir, filename string) error {
@@ -331,15 +341,23 @@ func (r *renderHistoryRepo) stageWithoutAutoreleaseBase(preparedDir, filename st
 	return nil
 }
 
-// query checks out the history tip and resolves its spec as the mock rpmautospec plugin does.
-func (r *renderHistoryRepo) query(filename string, defines ...string) (*rpm.SpecInfo, error) {
+func (r *renderHistoryRepo) checkout() error {
 	// Rebuild the index so every file is written, not only those differing from staged stat data.
 	for _, args := range [][]string{
 		{"read-tree", "--empty"}, {"clean", "-q", "-f", "-d", "-x"}, {"read-tree", "--reset", "-u", r.tip},
 	} {
 		if _, err := r.git(args...); err != nil {
-			return nil, fmt.Errorf("checking out dist-git history:\n%w", err)
+			return fmt.Errorf("checking out dist-git history:\n%w", err)
 		}
+	}
+
+	return nil
+}
+
+// query checks out the history tip and resolves its spec as the mock rpmautospec plugin does.
+func (r *renderHistoryRepo) query(filename string, defines ...string) (*rpm.SpecInfo, error) {
+	if err := r.checkout(); err != nil {
+		return nil, err
 	}
 
 	if err := prereqs.RequireExecutable(r.env, "rpmautospec", nil); err != nil {

@@ -55,12 +55,12 @@ func normalizeProcessedAutoreleaseBase(
 
 	defer func() { err = errors.Join(err, history.Remove()) }()
 
-	unbased, err := history.RenderedWithoutBase(dir, filename)
+	unbased, err := history.ReleaseWithoutBase(dir, filename)
 	if err != nil {
 		return fmt.Errorf("calculating migration release without a base:\n%w", err)
 	}
 
-	base, err := migrationAutoreleaseBase(release, unbased.Version.Release())
+	base, err := migrationAutoreleaseBase(release, unbased)
 	if err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func migrationAutoreleaseBase(release, unbased string) (string, error) {
 		current = value
 	}
 
-	_, calculated, err := parseAutoreleaseBase(renderedReleaseNumber.FindString(unbased))
+	_, calculated, err := parseAutoreleaseBase(unbased)
 	if err != nil {
 		return "", err
 	}

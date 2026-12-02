@@ -66,71 +66,82 @@ func TestRenderHistoryRepo_RenderedDist(t *testing.T) {
 	}
 }
 
-func TestRenderHistoryRepo_RenderedWithoutBase(t *testing.T) {
-	env := testutils.NewTestEnv(t)
+func TestRenderHistoryRepo_ReleaseWithoutBase(t *testing.T) {
+	for _, options := range []string{"", " -p"} {
+		t.Run("options="+options, func(t *testing.T) {
+			env := testutils.NewTestEnv(t)
 
-	const (
-		filename    = "curl.spec"
-		queryBinary = "rpmspec"
-	)
+			const filename = "curl.spec"
 
-	content := withDevelSubpackage(renderTestSpec("1", "%autorelease -b 9 -e test", ""),
-		"7.static")
-	require.NoError(t, fileutils.WriteFile(env.FS(), testRenderStagingDir+"/"+filename,
-		[]byte(content), fileperms.PublicFile))
-	history := &renderHistoryRepo{env: env.Env, dir: "/history"}
-	env.CmdFactory.RegisterCommandInSearchPath("rpmautospec")
-	env.CmdFactory.RegisterCommandInSearchPath(queryBinary)
+			content := withDevelSubpackage(renderTestSpec("1", "%autorelease -b 9"+options+" -e test", ""),
+				"7.static")
+			require.NoError(t, fileutils.WriteFile(env.FS(), testRenderStagingDir+"/"+filename,
+				[]byte(content), fileperms.PublicFile))
+			history := &renderHistoryRepo{env: env.Env, dir: "/history"}
+			env.CmdFactory.RegisterCommandInSearchPath("rpmautospec")
 
-	staged := false
-	env.CmdFactory.RunAndGetOutputHandler = func(cmd *exec.Cmd) (string, error) {
-		if cmd.Args[0] == "rpmautospec" {
-			return "", nil
-		}
+			staged, checkedOut, calculated := false, false, false
+			env.CmdFactory.RunAndGetOutputHandler = func(cmd *exec.Cmd) (string, error) {
+				if cmd.Args[0] == "rpmautospec" {
+					assert.Equal(t, []string{"rpmautospec", "calculate-release", "--number-only", filename}, cmd.Args)
+					assert.Equal(t, "/history", cmd.Dir)
+					assert.True(t, checkedOut, "calculate against the prospective render's checked-out history")
 
-		if cmd.Args[0] == queryBinary {
-			return "name=curl\nepoch=0\nversion=1\nrelease=3\n", nil
-		}
+					calculated = true
 
-		switch cmd.Args[3] {
-		case "--work-tree=" + testRenderStagingDir, "update-ref", "read-tree", "clean":
-			return "", nil
-		case "write-tree":
-			return "prepared-tree", nil
-		case "-c":
-			assert.Contains(t, cmd.Args, "commit-tree")
+					return "Calculated release number: 3\n", nil
+				}
 
-			return "prepared-commit", nil
-		case "hash-object":
-			rewritten, err := fileutils.ReadFile(env.FS(), cmd.Args[len(cmd.Args)-1])
+				require.Equal(t, "git", cmd.Args[0])
+
+				switch cmd.Args[3] {
+				case "--work-tree=" + testRenderStagingDir, "update-ref", "clean":
+					return "", nil
+				case "read-tree":
+					if slices.Contains(cmd.Args, "--reset") {
+						assert.Equal(t, "prepared-commit", cmd.Args[len(cmd.Args)-1])
+
+						checkedOut = true
+					}
+				case "write-tree":
+					return "prepared-tree", nil
+				case "-c":
+					assert.Contains(t, cmd.Args, "commit-tree")
+
+					return "prepared-commit", nil
+				case "hash-object":
+					rewritten, err := fileutils.ReadFile(env.FS(), cmd.Args[len(cmd.Args)-1])
+					require.NoError(t, err)
+					assert.Contains(t, string(rewritten), "Release: %autorelease"+options+" -e test\n")
+					assert.Contains(t, string(rewritten), "Release: 7.static\n")
+					assert.NotContains(t, string(rewritten), "-b")
+
+					return "unbased-blob", nil
+				case "update-index":
+					assert.Equal(t, []string{
+						"git", "-C", "/history", "update-index",
+						"--cacheinfo", "100644", "unbased-blob", filename,
+					}, cmd.Args)
+
+					staged = true
+				default:
+					t.Fatalf("unexpected command: %v", cmd.Args)
+				}
+
+				return "", nil
+			}
+
+			number, err := history.ReleaseWithoutBase(testRenderStagingDir, filename)
 			require.NoError(t, err)
-			assert.Contains(t, string(rewritten), "Release: %autorelease -e test\n")
-			assert.Contains(t, string(rewritten), "Release: 7.static\n")
-			assert.NotContains(t, string(rewritten), "-b")
+			assert.Equal(t, "Calculated release number: 3\n", number)
+			assert.True(t, staged)
+			assert.True(t, calculated)
 
-			return "unbased-blob", nil
-		case "update-index":
-			assert.Equal(t, []string{
-				"git", "-C", "/history", "update-index",
-				"--cacheinfo", "100644", "unbased-blob", filename,
-			}, cmd.Args)
-
-			staged = true
-		default:
-			t.Fatalf("unexpected command: %v", cmd.Args)
-		}
-
-		return "", nil
+			original, err := fileutils.ReadFile(env.FS(), testRenderStagingDir+"/"+filename)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(original), "release probing must not modify prepared output")
+		})
 	}
-
-	info, err := history.RenderedWithoutBase(testRenderStagingDir, filename)
-	require.NoError(t, err)
-	assert.Equal(t, "3", info.Version.Release())
-	assert.True(t, staged)
-
-	original, err := fileutils.ReadFile(env.FS(), testRenderStagingDir+"/"+filename)
-	require.NoError(t, err)
-	assert.Equal(t, content, string(original), "release probing must not modify prepared output")
 }
 
 func runTestGit(t *testing.T, dir string, args ...string) string {

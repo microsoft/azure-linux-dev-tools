@@ -900,6 +900,70 @@ func TestPrepareLocklessSpec_CommittedAutorelease(t *testing.T) {
 	}
 }
 
+func TestPrepareLocklessSpec_ProcessedPrerelease(t *testing.T) {
+	for _, testCase := range []struct {
+		name, committed, working, expanded, want string
+		fail                                     bool
+	}{
+		{
+			name: "prerelease counter", committed: "%autorelease -p -e rc1",
+			working: "%autorelease -p -b 2 -e rc1", expanded: "0.9.rc1.fc43",
+			want: "%autorelease -p -b 9 -e rc1",
+		},
+		{
+			name: "braced committed prerelease without current flag", committed: "%{autorelease -p}",
+			working: "%autorelease -b 2", expanded: "0.9.fc43", want: "%autorelease -b 9",
+		},
+		{
+			name: "current flag does not change committed counter", committed: "%autorelease",
+			working: "%autorelease -p -b 2", expanded: "9.fc43", want: "%autorelease -p -b 9",
+		},
+		{
+			name: "default prerelease counter", committed: "%autorelease -p",
+			working: "%autorelease -p -b 2", expanded: "0.1.fc43", want: "%autorelease -p",
+		},
+		{
+			name: "zero counter remains invalid", committed: "%autorelease -p",
+			working: "%autorelease -p", expanded: "0.0.fc43", fail: true,
+		},
+		{
+			name: "current flag cannot justify stripping prefix", committed: "%autorelease",
+			working: "%autorelease -p", expanded: "0.9.fc43", fail: true,
+		},
+		{
+			name: "option substring is not a prerelease flag", committed: "%autorelease -e test-p",
+			working: "%autorelease -p", expanded: "0.9.fc43", fail: true,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			env := testutils.NewTestEnv(t)
+
+			const path = "/working/curl.spec"
+			require.NoError(t, fileutils.WriteFile(env.FS(), path,
+				[]byte(renderTestSpec("1", testCase.working, "%autochangelog\n")), fileperms.PublicFile))
+
+			history := lastRender{spec: "## RPMAUTOSPEC: autorelease, autochangelog\n" +
+				renderTestSpec("1", testCase.committed, carriedAutoreleaseChangelog)}
+			stub := &renderAutospecStub{expand: func(_, _ string) (string, error) {
+				return " " + testCase.expanded + "\n", nil
+			}}
+
+			err := prepareLocklessSpec(env.Env, stub, "/working", "curl", spec.EditorLegacy, history)
+			if testCase.fail {
+				require.ErrorContains(t, err, "invalid autorelease base `0`")
+
+				return
+			}
+
+			require.NoError(t, err)
+			content, err := fileutils.ReadFile(env.FS(), path)
+			require.NoError(t, err)
+			assert.Contains(t, string(content), "Release: "+testCase.want+"\n")
+			assert.Equal(t, []string{"expand"}, stub.calls)
+		})
+	}
+}
+
 func TestPrepareLocklessSpec_UnprocessedAutorelease(t *testing.T) {
 	const changelog = "## Keep committed comments\r\n* Entry\r\n- Keep spaces  \r\n\r\n"
 
