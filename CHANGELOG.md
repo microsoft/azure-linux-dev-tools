@@ -7,6 +7,73 @@ All notable changes to `azldev` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-03
+
+### Added
+
+- **Component builds**
+  - **Isolated mock roots.** Use the global `--unique-mockroot` option to give
+    each runner its own mock root and build components concurrently without
+    sharing mutable mock state.
+    ([#400](https://github.com/microsoft/azure-linux-dev-tools/pull/400))
+- **Spec editing and overlays**
+  - **Assigned patch numbers.** When the structural editor registers a `PatchN`
+    tag for a `patch-add` overlay, azldev reports the assigned number and
+    destination filename in the info log.
+    ([#459](https://github.com/microsoft/azure-linux-dev-tools/pull/459))
+
+### Changed
+
+- **Spec editing and overlays**
+  - **Structural editor is now the default.** Component workflows use the
+    structural editor without additional options. **Breaking change:** the
+    former `--spec-editor experimental` value is no longer accepted; replace it
+    with `--spec-editor structural` or omit the flag. The legacy editor remains
+    available with `--spec-editor legacy`, but is deprecated and prints a warning.
+    ([#452](https://github.com/microsoft/azure-linux-dev-tools/pull/452))
+  - **Repacked gzip archives.** An updated gzip compressor changes the bytes of
+    gzip-compressed archives repacked by archive overlays. Their `source-files`
+    entries with `origin.type = "overlay"` must have updated post-overlay hashes;
+    otherwise, azldev reports a hash mismatch with the computed value to use.
+    ([#455](https://github.com/microsoft/azure-linux-dev-tools/pull/455))
+- **Images**
+  - **KIWI version requirement.** Image builds require KIWI 11.0.0 or newer;
+    upgrade older installations before building. Update existing KIWI runtime
+    configuration files, including `kiwi-config-override`, to KIWI 11's mapping
+    format. azldev does not upgrade KIWI or migrate its configuration.
+    ([#394](https://github.com/microsoft/azure-linux-dev-tools/pull/394))
+
+### Fixed
+
+- **Spec editing and overlays**
+  - **Patch tag placement.** `patch-add` overlays now group added `PatchN` tags
+    with the spec's existing Patch tags.
+    ([#366](https://github.com/microsoft/azure-linux-dev-tools/pull/366))
+- **Images**
+  - **Format overrides.** `azldev image boot` now honors `--format` when an
+    explicit `--image-path` is provided, including paths whose filename
+    extension does not identify the disk image's actual format.
+    ([#377](https://github.com/microsoft/azure-linux-dev-tools/pull/377))
+- **Components**
+  - **Change detection.** Skip rendered-source comparisons for unchanged
+    components while continuing to compare added, changed, and deleted components.
+    ([#412](https://github.com/microsoft/azure-linux-dev-tools/pull/412))
+  - **Repository paths through symlinks.** Resolve symlinked and dangling paths
+    consistently when locating component history, change status, and lock files.
+    ([#365](https://github.com/microsoft/azure-linux-dev-tools/pull/365))
+  - **Upstream branch history.** Retain upstream branch entries when their
+    resolved commits are equivalent.
+    ([#401](https://github.com/microsoft/azure-linux-dev-tools/pull/401))
+- **Component tests**
+  - **Exact TMT plan selection.** Component tests now run only the named catalog
+    plan instead of also matching plans whose names share its prefix.
+    ([#445](https://github.com/microsoft/azure-linux-dev-tools/pull/445))
+- **MCP**
+  - **Progress reporting.** MCP tool requests now receive progress
+    notifications when the client supplies a progress token; client-enforced
+    deadlines still apply.
+    ([#402](https://github.com/microsoft/azure-linux-dev-tools/pull/402))
+
 ## [1.1.0] - 2026-10-08
 
 ### Added
