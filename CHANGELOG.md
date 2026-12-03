@@ -11,36 +11,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Enforce opt-in dependency version constraints
-- Add optional unique mock roots
-- Build components concurrently with --unique-mockroot
-- Make structural spec editor default (#452)
-- Report assigned patch numbers (#459)
+#### Component builds
+
+- **Isolated mock roots.** Use the global `--unique-mockroot` option to give
+  each runner its own mock root and build components concurrently without
+  sharing mutable mock state.
+  ([#400](https://github.com/microsoft/azure-linux-dev-tools/pull/400))
+
+#### Spec editing and overlays
+
+- **Assigned patch numbers.** When the structural editor registers a `PatchN`
+  tag for a `patch-add` overlay, azldev reports the assigned number and
+  destination filename in the info log.
+  ([#459](https://github.com/microsoft/azure-linux-dev-tools/pull/459))
+
+### Changed
+
+#### Spec editing and overlays
+
+- **Structural editor is now the default.** Component workflows use the
+  structural editor without additional options. Replace
+  `--spec-editor experimental`, which is no longer accepted, with
+  `--spec-editor structural` or omit the flag. The legacy editor remains
+  available with `--spec-editor legacy`, but is deprecated and prints a warning.
+  ([#452](https://github.com/microsoft/azure-linux-dev-tools/pull/452))
+
+#### Images
+
+- **KIWI version requirement.** Image builds require KIWI 11.0.0 or newer;
+  upgrade older installations before building. Update existing KIWI runtime
+  configuration files, including `kiwi-config-override`, to KIWI 11's mapping
+  format. azldev does not upgrade KIWI or migrate its configuration.
+  ([#394](https://github.com/microsoft/azure-linux-dev-tools/pull/394))
 
 ### Fixed
 
-- Validate PR titles with read-only pull_request permissions
-- Honor format overrides with explicit boot paths
-- Fixup! feat(prereqs): enforce opt-in dependency version constraints
-- Fixup! feat(prereqs): enforce opt-in dependency version constraints
-- Retain equivalent upstream branch entries
-- Allow mcp servers to run long commands without timing out (#402)
-- Limit sources comparison to changes
-- Resolve symlinks when computing repo-relative lock paths
-- Use symlink-aware repo paths in changed and history
-- Follow dangling symlinks in RepoRelPath
-- Drop unused strings import after merging main
-- Bound symlink resolution to avoid infinite recursion on cyclic links
-- Clean up unique bootstrap roots and init unique shells
-- Address parallel build review feedback
-- Preserve shared bootstrap caches during unique root cleanup
-- Skip unique root discovery during dry runs
-- Disable yum cache for unique roots
-- Refresh CLI docs and snapshots for pflag update
-- Avoid shared image tag races
-- Compress gzip repacks with klauspost/compress (#441)
-- Select catalog plans by exact name
-- Group patch-add tags with existing Patch tags (#366)
+#### Spec editing and overlays
+
+- **Patch tag placement.** `patch-add` overlays now group added `PatchN` tags
+  with the spec's existing Patch tags.
+  ([#366](https://github.com/microsoft/azure-linux-dev-tools/pull/366))
+
+#### Images
+
+- **Format overrides.** `--format` now takes effect when the image
+  definition also specifies explicit boot paths.
+  ([#377](https://github.com/microsoft/azure-linux-dev-tools/pull/377))
+
+#### Components
+
+- **Change detection.** Skip rendered-source comparisons for
+  unchanged components while continuing to compare added, changed, and deleted
+  components.
+  ([#412](https://github.com/microsoft/azure-linux-dev-tools/pull/412))
+- **Repository paths through symlinks.** Resolve symlinked and dangling paths
+  consistently when locating component history, change status, and lock files.
+  ([#365](https://github.com/microsoft/azure-linux-dev-tools/pull/365))
+- **Upstream branch history.** Retain upstream branch entries when their
+  resolved commits are equivalent.
+  ([#401](https://github.com/microsoft/azure-linux-dev-tools/pull/401))
+
+#### Component tests
+
+- **Exact TMT plan selection.** Component tests now run only the named catalog
+  plan instead of also matching plans whose names share its prefix.
+  ([#445](https://github.com/microsoft/azure-linux-dev-tools/pull/445))
+
+#### MCP
+
+- **Long-running commands.** MCP server calls no longer time out while
+  waiting for long-running commands.
+  ([#402](https://github.com/microsoft/azure-linux-dev-tools/pull/402))
 
 ## [1.1.0] - 2026-10-08
 
