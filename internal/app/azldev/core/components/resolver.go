@@ -876,6 +876,10 @@ func applyInheritedDefaultsToComponent(
 		return nil, fmt.Errorf("resolving config for component '%s':\n%w", component.Name, err)
 	}
 
+	if err := env.Config().ValidateComponentTests(&resolved); err != nil {
+		return nil, fmt.Errorf("failed to resolve tests for component %#q:\n%w", component.Name, err)
+	}
+
 	resolved, err = projectconfig.ExpandResolvedOverlayFiles(
 		env.FS(), resolved, overlayFilesReferenceDir, env.PermissiveConfigParsing(),
 	)

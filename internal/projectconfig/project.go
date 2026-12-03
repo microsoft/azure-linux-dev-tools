@@ -160,7 +160,7 @@ func (cfg *ProjectConfig) validateComponentTMT() error {
 	for name, component := range cfg.Components {
 		if component.Tests != nil {
 			component.Name = name
-			if _, err := cfg.ResolveComponentTests(&component); err != nil {
+			if err := cfg.ValidateComponentTests(&component); err != nil {
 				return err
 			}
 		}

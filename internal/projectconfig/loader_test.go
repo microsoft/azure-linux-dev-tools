@@ -53,10 +53,11 @@ tests = [{ name = "catalog" }]
 [components.systemd.tests.tmt]
 plan = "/smoke"
 [tests.catalog]
-type = "tmt"
+type = "pytest"
 kind = "functional"
-[tests.catalog.tmt]
-plan = "/catalog"`)
+[tests.catalog.pytest]
+working-dir = "catalog"
+test-paths = ["tests"]`)
 
 				options := loadOptions{withoutLockfile: withoutLockfile}
 				cfg, err := loadAndResolveProjectConfig(fs, options, testConfigPath)
