@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with `--spec-editor structural` or omit the flag. The legacy editor remains
     available with `--spec-editor legacy`, but is deprecated and prints a warning.
     ([#452](https://github.com/microsoft/azure-linux-dev-tools/pull/452))
+  - **Repacked gzip archives.** An updated gzip compressor changes the bytes of
+    gzip-compressed archives repacked by archive overlays. Their `source-files`
+    entries with `origin.type = "overlay"` must have updated post-overlay hashes;
+    otherwise, azldev reports a hash mismatch with the computed value to use.
+    ([#455](https://github.com/microsoft/azure-linux-dev-tools/pull/455))
 - **Images**
   - **KIWI version requirement.** Image builds require KIWI 11.0.0 or newer;
     upgrade older installations before building. Update existing KIWI runtime
