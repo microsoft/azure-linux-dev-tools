@@ -87,6 +87,34 @@ func loadAndResolveProjectConfig(
 		return nil, err
 	}
 
+	if err := replayComponentTests(resolvedCfg, testUpdates, specComponentNames); err != nil {
+		return nil, err
+	}
+
+	for componentName, component := range resolvedCfg.Components {
+		component.resolveLocalCustomScriptPaths()
+		resolvedCfg.Components[componentName] = component
+	}
+
+	err = resolvedCfg.validateWithSpecComponents(options.withoutLockfile, specComponentNames)
+	if err != nil {
+		if options.permissiveConfigParsing {
+			slog.Warn(
+				"Project config validation failed; continuing due to '--permissive-config'",
+				"configFiles", configFilePaths,
+				"error", err,
+			)
+		} else {
+			return nil, err
+		}
+	}
+
+	return resolvedCfg, nil
+}
+
+func replayComponentTests(
+	resolvedCfg *ProjectConfig, testUpdates []componentTestsUpdate, specComponentNames map[string]struct{},
+) error {
 	resetTests := make(map[string]struct{})
 	for _, update := range testUpdates {
 		if _, reset := resetTests[update.name]; reset {
@@ -107,7 +135,7 @@ func loadAndResolveProjectConfig(
 		if !ok {
 			if update.isOptIn {
 				if _, discovered := specComponentNames[update.name]; !discovered {
-					return nil, fmt.Errorf("%w: TMT opt-in for %q in %s", ErrUndefinedComponent, update.name, update.path)
+					return fmt.Errorf("%w: TMT opt-in for %q in %s", ErrUndefinedComponent, update.name, update.path)
 				}
 
 				component = ComponentConfig{Name: update.name}
@@ -120,26 +148,7 @@ func loadAndResolveProjectConfig(
 		resolvedCfg.Components[update.name] = component
 	}
 
-	for componentName, component := range resolvedCfg.Components {
-		component.resolveLocalCustomScriptPaths()
-		resolvedCfg.Components[componentName] = component
-	}
-
-	// Validate the resulting configuration.
-	err = resolvedCfg.validateWithSpecComponents(options.withoutLockfile, specComponentNames)
-	if err != nil {
-		if options.permissiveConfigParsing {
-			slog.Warn(
-				"Project config validation failed; continuing due to '--permissive-config'",
-				"configFiles", configFilePaths,
-				"error", err,
-			)
-		} else {
-			return nil, err
-		}
-	}
-
-	return resolvedCfg, nil
+	return nil
 }
 
 func findSpecComponentNames(fs opctx.FS, groups map[string]ComponentGroupConfig) (map[string]struct{}, error) {
@@ -154,16 +163,20 @@ func findSpecComponentNames(fs opctx.FS, groups map[string]ComponentGroupConfig)
 
 			for _, match := range matches {
 				excluded := false
+
 				for _, excludePattern := range group.ExcludedPathPatterns {
 					matchesExclude, err := doublestar.PathMatch(excludePattern, match)
 					if err != nil {
 						return nil, fmt.Errorf("failed to compare %#q against exclude pattern %#q:\n%w", match, excludePattern, err)
 					}
+
 					if matchesExclude {
 						excluded = true
+
 						break
 					}
 				}
+
 				if excluded {
 					continue
 				}

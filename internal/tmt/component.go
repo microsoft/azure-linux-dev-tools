@@ -348,6 +348,7 @@ func resolveComponentTMTTests(
 	// Resolve test names before choosing a source category so --test can itself
 	// disambiguate mixed mappings when all selected names use the same source.
 	selected := selectTMTTests(allTests, selectors, "")
+
 	explicitTestSource := testSource != ""
 	if testSource == "" {
 		testSource = inferComponentTestSource(componentName, allTests, selected, sourceDir)
@@ -355,7 +356,9 @@ func resolveComponentTMTTests(
 
 	resolved := selectTMTTests(selected, nil, testSource)
 	if explicitTestSource && len(resolved) != len(selected) {
-		return nil, fmt.Errorf("component %#q has explicitly selected TMT tests that do not match '--test-source %s'", componentName, testSource)
+		return nil, fmt.Errorf(
+			"component %#q has explicitly selected TMT tests that do not match '--test-source %s'",
+			componentName, testSource)
 	}
 
 	switch {
