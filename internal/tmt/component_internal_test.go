@@ -452,6 +452,37 @@ func TestRunOneTMTTestFromSourceDirWithNoCatalogEntryAutoDiscoversPlan(t *testin
 
 const testTMTComponentName = "hostname"
 
+func TestUnmappedLocalSourceRunsExplicitPlan(t *testing.T) {
+	testEnv := newTMTTestEnv(t, nil)
+	sourceDir := "/project/manual-tests"
+	require.NoError(t, fileutils.WriteFile(
+		testEnv.TestFS, filepath.Join(sourceDir, ".fmf", "version"), []byte("1\n"), fileperms.PrivateFile,
+	))
+	resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, sourceDir, "/plans/smoke", "")
+	require.NoError(t, err)
+	require.Len(t, resolved, 1)
+	require.NoError(t, preflightTMTTests(resolved, sourceDir, tmtProvisionLocal))
+	require.NoError(t, runOneTMTTest(testEnv.Env, resolved[0], tmtRunSettings{
+		WorkDir: "/project/work", TMTProgramPath: tmtProgram, Provision: tmtProvisionLocal, SourceDir: sourceDir,
+	}))
+
+	var tmtArgs []string
+
+	for _, args := range testEnv.CommandsExecuted {
+		require.NotEmpty(t, args)
+		require.NotEqual(t, "git", filepath.Base(args[0]))
+
+		if filepath.Base(args[0]) == tmtProgram {
+			tmtArgs = args[1:]
+		}
+	}
+
+	planIndex := slices.Index(tmtArgs, "plan")
+	require.GreaterOrEqual(t, planIndex, 0)
+	require.GreaterOrEqual(t, len(tmtArgs), planIndex+3)
+	assert.Equal(t, []string{"--name", "^/plans/smoke$"}, tmtArgs[planIndex+1:planIndex+3])
+}
+
 // newTMTTestEnv builds a test env with a single local-spec component (so
 // component resolution doesn't require a lock file). If tests is non-nil, the
 // component is given a '[component.tests]' reference to it; otherwise the
@@ -544,13 +575,17 @@ func TestEffectiveSourceDir(t *testing.T) {
 func TestResolveComponentTMTTestsSynthesizesAdHocTestWithNoCatalogEntry(t *testing.T) {
 	testEnv := newTMTTestEnv(t, nil)
 
-	resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "/project/source", "", "")
+	for _, plan := range []string{"", "/plans/smoke"} {
+		t.Run(plan, func(t *testing.T) {
+			resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "/project/source", plan, "")
 
-	require.NoError(t, err)
-	require.Len(t, resolved, 1)
-	assert.Equal(t, testTMTComponentName, resolved[0].Name)
-	assert.Equal(t, "tmt", resolved[0].Definition.Type)
-	assert.Empty(t, resolved[0].Definition.Tmt["plan"])
+			require.NoError(t, err)
+			require.Len(t, resolved, 1)
+			assert.Equal(t, testTMTComponentName, resolved[0].Name)
+			assert.Equal(t, "tmt", resolved[0].Definition.Type)
+			assert.Equal(t, plan, resolved[0].Definition.Tmt["plan"])
+		})
+	}
 }
 
 func TestResolveComponentTMTTestsRejectsNoCatalogEntryWithoutSourceDir(t *testing.T) {
@@ -603,11 +638,10 @@ func TestResolveComponentTMTTestsDoesNotSynthesizeWhenExplicitSourceHasNoMatch(t
 
 	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "/project/source", "", TestSourceExternal)
 
-	require.ErrorContains(t, err, "explicitly selected TMT tests")
-	require.ErrorContains(t, err, "--test-source external")
+	require.ErrorContains(t, err, "no selected TMT tests")
 }
 
-func TestResolveComponentTMTTestsRejectsExplicitTestsFilteredBySource(t *testing.T) {
+func TestResolveComponentTMTTestsRejectsMultipleMappings(t *testing.T) {
 	testEnv := newTMTTestEnv(t, &projectconfig.ComponentTestsConfig{
 		Tests: []projectconfig.TestRef{{Name: "local"}, {Name: "remote"}},
 	})
@@ -620,11 +654,22 @@ func TestResolveComponentTMTTestsRejectsExplicitTestsFilteredBySource(t *testing
 		}},
 	}
 
-	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName,
-		[]string{"local", "remote"}, "", "", TestSourceExternal)
+	for _, source := range []TestSource{"", TestSourceExternal, TestSourceDistGit} {
+		t.Run(string(source), func(t *testing.T) {
+			_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName,
+				[]string{"local", "remote"}, "", "", source)
 
-	require.ErrorContains(t, err, "explicitly selected TMT tests")
-	require.ErrorContains(t, err, "--test-source external")
+			require.ErrorContains(t, err, "at most one TMT mapping")
+		})
+	}
+
+	for _, source := range []TestSource{TestSourceExternal, TestSourceDistGit} {
+		t.Run("category-only-"+string(source), func(t *testing.T) {
+			_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "", "", source)
+
+			require.ErrorContains(t, err, "at most one TMT mapping")
+		})
+	}
 }
 
 func TestResolveComponentTMTTestsReturnsMatchedCatalogTest(t *testing.T) {

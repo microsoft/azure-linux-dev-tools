@@ -123,6 +123,36 @@ the selected plan(s). **The plan's own `discover` step then decides where the
 tests come from** — azldev does not model that; it only pins (or locally
 materializes) the plan's repo.
 
+### One mapping per package
+
+A package may have zero or one TMT mapping in metadata: either dist-git or
+external, not both. Inline declarations and catalog references (including group
+members) count together after inheritance. Multiple external mappings are also
+rejected, even if they use the same repository. One mapping may still run many
+FMF plans and tests. Other test frameworks are unaffected.
+
+### Developer runs without a mapping
+
+A developer can clone a test repository manually and run a plan without adding
+any package test mapping. For example, from a configured distro project with a
+`hostname` component:
+
+```sh
+git clone https://src.fedoraproject.org/tests/hostname.git ./manual-hostname-tests
+azldev component test hostname \
+  --source-dir "$PWD/manual-hostname-tests" \
+  --plan /plans/all \
+  --image /absolute/path/to/azurelinux.qcow2 \
+  --rpm /absolute/path/to/hostname.rpm
+```
+
+Use a plan that exists in the cloned FMF tree. `--source-dir` supplies the tree
+directly, so azldev does not clone a catalog source. `--plan` selects the plan
+even when the package has no mapping, and overrides the mapped plan when one
+exists. Keep the source tree separate from azldev's work directory. On an Azure
+Linux 4 host, `--provision local` can replace `--image`; only that provisioner
+allows omitting `--plan` to discover all enabled plans.
+
 ### Candidate RPMs: `--rpm` (loose files) vs. build repos
 
 `azldev component test --rpm` installs **exactly** the RPM files you pass, as

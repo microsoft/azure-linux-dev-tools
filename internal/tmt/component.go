@@ -355,7 +355,7 @@ func resolveComponentTMTTests(
 	}
 
 	resolved := selectTMTTests(selected, nil, testSource)
-	if explicitTestSource && len(resolved) != len(selected) {
+	if len(selectors) > 0 && len(resolved) != len(selected) {
 		return nil, fmt.Errorf(
 			"component %#q has explicitly selected TMT tests that do not match '--test-source %s'",
 			componentName, testSource)

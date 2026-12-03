@@ -315,6 +315,42 @@ func dedupeResolvedTestsByName(tests []ResolvedTest) []ResolvedTest {
 	return deduped
 }
 
+// ValidateComponentTests validates the effective component's test mapping after inheritance and group expansion.
+func (cfg *ProjectConfig) ValidateComponentTests(component *ComponentConfig) error {
+	resolved, err := cfg.ResolveComponentTests(component)
+	if err != nil {
+		return err
+	}
+
+	mappingCount := 0
+	hasDistGit := false
+
+	for _, test := range resolved {
+		if test.Definition.Type == "tmt" {
+			mappingCount++
+
+			if _, external := test.Definition.Tmt["source"]; !external {
+				hasDistGit = true
+			}
+		}
+	}
+
+	if component != nil && !hasDistGit && cfg.Tmt != nil && cfg.Tmt.DistGit != nil {
+		for _, name := range cfg.Tmt.DistGit.EnabledComponents {
+			if name == component.Name {
+				mappingCount++
+			}
+		}
+	}
+
+	if mappingCount > 1 {
+		return fmt.Errorf("%w: component %#q must have at most one TMT mapping (dist-git or external); found %d",
+			ErrInvalidTmtConfig, component.Name, mappingCount)
+	}
+
+	return nil
+}
+
 // ResolveComponentTests expands catalog refs in order, then appends the component's inline TMT test, if present.
 func (cfg *ProjectConfig) ResolveComponentTests(component *ComponentConfig) ([]ResolvedTest, error) {
 	if component == nil || component.Tests == nil {

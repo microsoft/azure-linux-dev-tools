@@ -361,6 +361,17 @@ catalog references. Each catalog entry is a [TestRef](tests.md#test-reference)
 with exactly one of `name` or `group`. The `sku-groups` field is **not** allowed
 here — it applies only to image test references.
 
+Each component may have at most one TMT mapping: either dist-git or external.
+This limit applies after test-group expansion and inheritance, and counts inline
+TMT declarations and catalog references together. A dist-git opt-in in
+`[tmt.dist-git].enabled-components` cannot coexist with an external mapping.
+An inline dist-git declaration can configure that same dist-git opt-in.
+Other test frameworks are not counted. One TMT mapping can run multiple FMF
+plans and tests.
+
+No mapping is required for a developer to run a local FMF tree with
+`azldev component test <package> --source-dir <tree> --plan <plan>`.
+
 | Field | TOML Key | Type | Required | Description |
 |-------|----------|------|----------|-------------|
 | Tests | `tests` | array of [TestRef](tests.md#test-reference) | No | References to `[tests.<name>]` entries or `[test-groups.<name>]` entries |

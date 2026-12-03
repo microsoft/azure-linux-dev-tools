@@ -76,6 +76,101 @@ func TestProjectValidateComponentTMT(t *testing.T) {
 	}
 }
 
+func TestProjectValidateSingleTMTMapping(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		refs   []projectconfig.TestRef
+		inline *projectconfig.ComponentTMTConfig
+		optIn  bool
+		want   error
+	}{
+		{name: "unmapped"},
+		{name: "inline", inline: &projectconfig.ComponentTMTConfig{}},
+		{name: "dist-git", refs: []projectconfig.TestRef{{Name: "local"}}},
+		{name: "external", refs: []projectconfig.TestRef{{Name: "remote"}}},
+		{name: "dist-git opt-in", optIn: true},
+		{name: "inline dist-git opt-in", optIn: true, inline: &projectconfig.ComponentTMTConfig{}},
+		{
+			name: "dist-git opt-in and external", optIn: true,
+			refs: []projectconfig.TestRef{{Name: "remote"}}, want: projectconfig.ErrInvalidTmtConfig,
+		},
+		{name: "non-tmt alongside", refs: []projectconfig.TestRef{{Name: "remote"}, {Name: "other"}}},
+		{
+			name: "mixed", refs: []projectconfig.TestRef{{Name: "local"}, {Name: "remote"}},
+			want: projectconfig.ErrInvalidTmtConfig,
+		},
+		{
+			name: "two dist-git", refs: []projectconfig.TestRef{{Name: "local"}, {Name: "local-two"}},
+			want: projectconfig.ErrInvalidTmtConfig,
+		},
+		{
+			name: "two external", refs: []projectconfig.TestRef{{Name: "remote"}, {Name: "remote-two"}},
+			want: projectconfig.ErrInvalidTmtConfig,
+		},
+		{
+			name: "group", refs: []projectconfig.TestRef{{Group: "suite"}},
+			want: projectconfig.ErrInvalidTmtConfig,
+		},
+		{
+			name: "inline and catalog", refs: []projectconfig.TestRef{{Name: "remote"}},
+			inline: &projectconfig.ComponentTMTConfig{}, want: projectconfig.ErrInvalidTmtConfig,
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			cfg := projectconfig.NewProjectConfig()
+			if testCase.optIn {
+				cfg.Tmt = &projectconfig.TmtDiscoveryConfig{
+					DistGit: &projectconfig.TmtDistGitConfig{EnabledComponents: []string{"pkg"}},
+				}
+			}
+
+			source := map[string]any{"git-url": "https://example.org/tests", "ref": "0123456789012345678901234567890123456789"}
+			cfg.Tests = map[string]projectconfig.TestDefinition{
+				"local":      {Type: "tmt", Tmt: map[string]any{}},
+				"local-two":  {Type: "tmt", Tmt: map[string]any{}},
+				"remote":     {Type: "tmt", Tmt: map[string]any{"source": source}},
+				"remote-two": {Type: "tmt", Tmt: map[string]any{"source": source}},
+				"other": {Type: "pytest", Pytest: map[string]any{
+					"working-dir": "tests", "test-paths": []string{"test_smoke.py"},
+				}},
+			}
+			cfg.TestGroups["suite"] = projectconfig.TestGroup{
+				Tests: []projectconfig.TestRef{{Name: "local"}, {Name: "remote"}},
+			}
+			cfg.Components["pkg"] = projectconfig.ComponentConfig{
+				Tests: &projectconfig.ComponentTestsConfig{Tests: testCase.refs, Tmt: testCase.inline},
+			}
+
+			err := cfg.Validate()
+			require.ErrorIs(t, err, testCase.want)
+
+			if testCase.want != nil {
+				require.ErrorContains(t, err, "at most one TMT mapping")
+			}
+		})
+	}
+}
+
+func TestValidateComponentTestsRejectsInheritedMapping(t *testing.T) {
+	cfg := projectconfig.NewProjectConfig()
+	cfg.Tests = map[string]projectconfig.TestDefinition{
+		"inherited": {Type: "tmt", Tmt: map[string]any{}},
+	}
+	component := projectconfig.ComponentConfig{
+		Name: "pkg",
+		Tests: &projectconfig.ComponentTestsConfig{
+			Tmt: &projectconfig.ComponentTMTConfig{},
+		},
+	}
+	defaults := projectconfig.ComponentConfig{
+		Tests: &projectconfig.ComponentTestsConfig{Tests: []projectconfig.TestRef{{Name: "inherited"}}},
+	}
+
+	resolved, err := projectconfig.ResolveComponentConfig(component, defaults, projectconfig.ComponentConfig{}, nil, nil)
+	require.NoError(t, err)
+	require.ErrorIs(t, cfg.ValidateComponentTests(&resolved), projectconfig.ErrInvalidTmtConfig)
+}
+
 func TestProjectValidateTMTDefaults(t *testing.T) {
 	defaults := projectconfig.ComponentConfig{Tests: &projectconfig.ComponentTestsConfig{
 		Tmt: &projectconfig.ComponentTMTConfig{Source: &projectconfig.GitSourceConfig{

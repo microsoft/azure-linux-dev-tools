@@ -33,6 +33,15 @@ Add sub-tables only for what you change. The fields you will reach for most:
 | `release.calculation` | how the `Release` tag is managed |
 | `render.skip-file-filter` | rendering edge-case escape hatch |
 
+## Test mapping
+
+Component test metadata allows at most one TMT mapping per package, either
+dist-git or external. Inline declarations and catalog references count together
+after group expansion and inheritance. Other test frameworks are unaffected.
+For developer runs, no mapping is required: clone an FMF tree and use
+`azldev component test <package> --source-dir <tree> --plan <plan>` with the
+appropriate image and candidate RPM options.
+
 ## Spec source
 
 The `spec` field selects where the spec is fetched from. When omitted, the component
