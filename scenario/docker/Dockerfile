@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/azurelinux/base/core:3.0@sha256:bd88359666e3f20296e7fe639a480dfd3c3c8eba299b21f26e4560353e21a656
+FROM mcr.microsoft.com/azurelinux/core:4-2026113001@sha256:54e137d45452d6fd9a2380832bdd27443fe8aca4a91f00ddd5ce741e2c7a1773
 SHELL ["/bin/bash", "-c"]
 
 ARG UID
@@ -30,7 +30,7 @@ RUN tdnf -y install \
     git \
     mock \
     mock-rpmautospec \
-    moby-containerd \
+    containerd \
     moby-engine \
     docker-cli \
     sudo
