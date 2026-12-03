@@ -64,8 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     plan instead of also matching plans whose names share its prefix.
     ([#445](https://github.com/microsoft/azure-linux-dev-tools/pull/445))
 - **MCP**
-  - **Long-running commands.** MCP server calls no longer time out while waiting
-    for long-running commands.
+  - **Progress reporting.** MCP tool requests now receive progress
+    notifications when the client supplies a progress token; client-enforced
+    deadlines still apply.
     ([#402](https://github.com/microsoft/azure-linux-dev-tools/pull/402))
 
 ## [1.1.0] - 2026-10-08
