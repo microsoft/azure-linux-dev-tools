@@ -58,7 +58,7 @@ func loadAndResolveProjectConfig(
 	defaultConfig.LocklessComponents = options.locklessComponents
 	resolvedCfg := &defaultConfig
 
-	var optIns []componentTMTOptIn
+	var testUpdates []componentTestsUpdate
 
 	for _, configFilePath := range configFilePaths {
 		// Load the project config file and all transitive includes.
@@ -69,7 +69,18 @@ func loadAndResolveProjectConfig(
 
 		for _, loadedCfg := range loadedCfgs {
 			config, fragments := splitTMTOptIns(loadedCfg)
-			optIns = append(optIns, fragments...)
+			for _, fragment := range fragments {
+				fragment.isOptIn = true
+				testUpdates = append(testUpdates, fragment)
+			}
+
+			for name, component := range config.Components {
+				if component.Tests != nil {
+					testUpdates = append(testUpdates, componentTestsUpdate{
+						name: name, tests: component.Tests,
+					})
+				}
+			}
 
 			if err := mergeConfigFile(resolvedCfg, config, options); err != nil {
 				return nil, err
@@ -77,14 +88,42 @@ func loadAndResolveProjectConfig(
 		}
 	}
 
-	for _, optIn := range optIns {
-		component, ok := resolvedCfg.Components[optIn.name]
-		if !ok {
-			return nil, fmt.Errorf("%w: TMT opt-in for %q in %s", ErrUndefinedComponent, optIn.name, optIn.path)
+	specComponentNames, err := findSpecComponentNames(fs, resolvedCfg.ComponentGroups)
+	if err != nil {
+		return nil, err
+	}
+
+	resetTests := make(map[string]struct{})
+	for _, update := range testUpdates {
+		if _, reset := resetTests[update.name]; reset {
+			continue
 		}
 
-		component.Tests = mergeComponentTests(component.Tests, optIn.tests)
-		resolvedCfg.Components[optIn.name] = component
+		component, ok := resolvedCfg.Components[update.name]
+		if ok {
+			component.Tests = nil
+			resolvedCfg.Components[update.name] = component
+		}
+
+		resetTests[update.name] = struct{}{}
+	}
+
+	for _, update := range testUpdates {
+		component, ok := resolvedCfg.Components[update.name]
+		if !ok {
+			if update.isOptIn {
+				if _, discovered := specComponentNames[update.name]; !discovered {
+					return nil, fmt.Errorf("%w: TMT opt-in for %q in %s", ErrUndefinedComponent, update.name, update.path)
+				}
+
+				component = ComponentConfig{Name: update.name}
+			} else {
+				continue
+			}
+		}
+
+		component.Tests = mergeComponentTests(component.Tests, update.tests)
+		resolvedCfg.Components[update.name] = component
 	}
 
 	for componentName, component := range resolvedCfg.Components {
@@ -93,7 +132,7 @@ func loadAndResolveProjectConfig(
 	}
 
 	// Validate the resulting configuration.
-	err := resolvedCfg.validate(options.withoutLockfile)
+	err = resolvedCfg.validateWithSpecComponents(options.withoutLockfile, specComponentNames)
 	if err != nil {
 		if options.permissiveConfigParsing {
 			slog.Warn(
@@ -109,12 +148,48 @@ func loadAndResolveProjectConfig(
 	return resolvedCfg, nil
 }
 
-type componentTMTOptIn struct {
-	name, path string
-	tests      *ComponentTestsConfig
+func findSpecComponentNames(fs opctx.FS, groups map[string]ComponentGroupConfig) (map[string]struct{}, error) {
+	names := make(map[string]struct{})
+
+	for _, group := range groups {
+		for _, pattern := range group.SpecPathPatterns {
+			matches, err := fileutils.Glob(fs, pattern, doublestar.WithFilesOnly())
+			if err != nil {
+				return nil, fmt.Errorf("failed to expand spec pattern %#q:\n%w", pattern, err)
+			}
+
+			for _, match := range matches {
+				excluded := false
+				for _, excludePattern := range group.ExcludedPathPatterns {
+					matchesExclude, err := doublestar.PathMatch(excludePattern, match)
+					if err != nil {
+						return nil, fmt.Errorf("failed to compare %#q against exclude pattern %#q:\n%w", match, excludePattern, err)
+					}
+					if matchesExclude {
+						excluded = true
+						break
+					}
+				}
+				if excluded {
+					continue
+				}
+
+				filename := path.Base(match)
+				names[strings.TrimSuffix(filename, filepath.Ext(filename))] = struct{}{}
+			}
+		}
+	}
+
+	return names, nil
 }
 
-func splitTMTOptIns(cfg *ConfigFile) (*ConfigFile, []componentTMTOptIn) {
+type componentTestsUpdate struct {
+	name, path string
+	tests      *ComponentTestsConfig
+	isOptIn    bool
+}
+
+func splitTMTOptIns(cfg *ConfigFile) (*ConfigFile, []componentTestsUpdate) {
 	if !strings.HasSuffix(cfg.sourcePath, ".tests.toml") {
 		return cfg, nil
 	}
@@ -122,14 +197,14 @@ func splitTMTOptIns(cfg *ConfigFile) (*ConfigFile, []componentTMTOptIn) {
 	filtered := *cfg
 	filtered.Components = maps.Clone(cfg.Components)
 
-	var optIns []componentTMTOptIn
+	var optIns []componentTestsUpdate
 
 	for name, component := range cfg.Components {
 		tests := component.Tests
 
 		component.Tests = nil
-		if tests != nil && tests.Tmt != nil && tests.Tests == nil && reflect.ValueOf(component).IsZero() {
-			optIns = append(optIns, componentTMTOptIn{name: name, path: cfg.sourcePath, tests: tests})
+		if tests != nil && tests.Tmt != nil && reflect.ValueOf(component).IsZero() {
+			optIns = append(optIns, componentTestsUpdate{name: name, path: cfg.sourcePath, tests: tests})
 			delete(filtered.Components, name)
 		}
 	}

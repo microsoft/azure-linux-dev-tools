@@ -342,20 +342,6 @@ func (cfg *ProjectConfig) ResolveComponentTests(component *ComponentConfig) ([]R
 		resolved = append(resolved, ResolvedTest{Name: component.Name, Definition: definition})
 	}
 
-	seenExternal := make(map[string]struct{})
-
-	for _, test := range resolved {
-		if test.Definition.Type != "tmt" || test.Definition.Tmt["source"] == nil {
-			continue
-		}
-
-		seenExternal[test.Name] = struct{}{}
-	}
-
-	if len(seenExternal) > 1 {
-		return nil, fmt.Errorf("component %#q maps more than one external TMT test; at most one is allowed", component.Name)
-	}
-
 	return resolved, nil
 }
 

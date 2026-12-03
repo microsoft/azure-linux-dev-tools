@@ -1106,7 +1106,7 @@ func TestProjectConfigResolveComponentTests_AllowsDistGitAndOneExternal(t *testi
 	require.Len(t, resolved, 2)
 }
 
-func TestProjectConfigResolveComponentTests_RejectsMultipleExternalTests(t *testing.T) {
+func TestProjectConfigResolveComponentTests_AllowsMultipleExternalTests(t *testing.T) {
 	cfg := projectconfig.NewProjectConfig()
 	gitSource := map[string]any{"git-url": "repo", "ref": "0123456789012345678901234567890123456789"}
 	cfg.Tests = map[string]projectconfig.TestDefinition{
@@ -1118,11 +1118,11 @@ func TestProjectConfigResolveComponentTests_RejectsMultipleExternalTests(t *test
 	}}
 
 	resolved, err := cfg.ResolveComponentTests(component)
-	require.ErrorContains(t, err, "at most one")
-	require.Nil(t, resolved)
+	require.NoError(t, err)
+	require.Len(t, resolved, 2)
 }
 
-func TestProjectConfigResolveComponentTests_RejectsInlineAndNamedExternalTests(t *testing.T) {
+func TestProjectConfigResolveComponentTests_AllowsInlineAndNamedExternalTests(t *testing.T) {
 	cfg := projectconfig.NewProjectConfig()
 	cfg.Tests = map[string]projectconfig.TestDefinition{
 		"remote": {Type: "tmt", Tmt: map[string]any{"source": map[string]any{
@@ -1139,8 +1139,8 @@ func TestProjectConfigResolveComponentTests_RejectsInlineAndNamedExternalTests(t
 	}}
 
 	resolved, err := cfg.ResolveComponentTests(component)
-	require.ErrorContains(t, err, "at most one")
-	require.Nil(t, resolved)
+	require.NoError(t, err)
+	require.Len(t, resolved, 2)
 }
 
 func TestProjectConfigResolveComponentTests_InlineTMTCapabilities(t *testing.T) {

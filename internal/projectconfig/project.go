@@ -94,6 +94,13 @@ func (cfg *ProjectConfig) Validate() error {
 // validate checks the assembled project configuration. Lockless component
 // definitions are validated here because a single file may be partial.
 func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
+	return cfg.validateWithSpecComponents(withoutLockfile, nil)
+}
+
+func (cfg *ProjectConfig) validateWithSpecComponents(
+	withoutLockfile bool,
+	specComponentNames map[string]struct{},
+) error {
 	err := projectConfigValidator.Struct(cfg)
 	if err != nil {
 		return fmt.Errorf("config error:\n%w", err)
@@ -123,7 +130,7 @@ func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
 		return err
 	}
 
-	if err := validateTmtDistGit(cfg.Tmt, cfg.Components); err != nil {
+	if err := validateTmtDistGit(cfg.Tmt, cfg.Components, specComponentNames); err != nil {
 		return err
 	}
 

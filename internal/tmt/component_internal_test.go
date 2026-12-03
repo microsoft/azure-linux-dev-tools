@@ -592,6 +592,41 @@ func TestResolveComponentTMTTestsDoesNotSynthesizeWhenSelectorMatchesWithNoCatal
 	assert.Contains(t, err.Error(), "no selected TMT tests")
 }
 
+func TestResolveComponentTMTTestsDoesNotSynthesizeWhenExplicitSourceHasNoMatch(t *testing.T) {
+	testEnv := newTMTTestEnv(t, &projectconfig.ComponentTestsConfig{
+		Tests: []projectconfig.TestRef{{Name: "remote"}},
+	})
+	testEnv.Config.Tests["remote"] = projectconfig.TestDefinition{
+		Type: "tmt",
+		Tmt:  map[string]any{"plan": "/plans/local"},
+	}
+
+	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "/project/source", "", TestSourceExternal)
+
+	require.ErrorContains(t, err, "explicitly selected TMT tests")
+	require.ErrorContains(t, err, "--test-source external")
+}
+
+func TestResolveComponentTMTTestsRejectsExplicitTestsFilteredBySource(t *testing.T) {
+	testEnv := newTMTTestEnv(t, &projectconfig.ComponentTestsConfig{
+		Tests: []projectconfig.TestRef{{Name: "local"}, {Name: "remote"}},
+	})
+	testEnv.Config.Tests["local"] = projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{}}
+	testEnv.Config.Tests["remote"] = projectconfig.TestDefinition{
+		Type: "tmt",
+		Tmt: map[string]any{"source": map[string]any{
+			"git-url": "https://example.test/tests.git",
+			"ref":     "0123456789012345678901234567890123456789",
+		}},
+	}
+
+	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName,
+		[]string{"local", "remote"}, "", "", TestSourceExternal)
+
+	require.ErrorContains(t, err, "explicitly selected TMT tests")
+	require.ErrorContains(t, err, "--test-source external")
+}
+
 func TestResolveComponentTMTTestsReturnsMatchedCatalogTest(t *testing.T) {
 	testEnv := newTMTTestEnv(t, &projectconfig.ComponentTestsConfig{
 		Tests: []projectconfig.TestRef{{Name: "ci"}},
@@ -698,7 +733,7 @@ func TestPreflightTMTTests(t *testing.T) {
 		require.NoError(t, preflightTMTTests(resolved, "" /*sourceDir*/, tmtProvisionLocal))
 	})
 
-	t.Run("rejects an external catalog test with --source-dir", func(t *testing.T) {
+	t.Run("allows an external catalog test with --source-dir override", func(t *testing.T) {
 		resolved := []projectconfig.ResolvedTest{{
 			Name: "external",
 			Definition: projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{
@@ -709,10 +744,7 @@ func TestPreflightTMTTests(t *testing.T) {
 			}},
 		}}
 
-		err := preflightTMTTests(resolved, "/project/dist-git", tmtProvisionLocal)
-
-		require.ErrorContains(t, err, "declares 'tmt.source'")
-		require.ErrorContains(t, err, "cannot be combined with '--source-dir'")
+		require.NoError(t, preflightTMTTests(resolved, "/project/dist-git", tmtProvisionLocal))
 	})
 
 	t.Run("rejects a missing tmt.source when --source-dir is not set", func(t *testing.T) {
