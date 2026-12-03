@@ -13,9 +13,11 @@ updates:
         patterns:
           - "*"
 
-  # Main go.mod - take minor- and patch-level version updates weekly
+  # Main go.mod - update direct and indirect dependencies weekly
   - package-ecosystem: "gomod"
     directory: "/"
+    allow:
+      - dependency-type: "all"
     schedule:
       interval: "weekly"
     cooldown:
