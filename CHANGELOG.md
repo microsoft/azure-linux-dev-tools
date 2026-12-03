@@ -7,6 +7,41 @@ All notable changes to `azldev` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-03
+
+### Added
+
+- Enforce opt-in dependency version constraints
+- Add optional unique mock roots
+- Build components concurrently with --unique-mockroot
+- Make structural spec editor default (#452)
+- Report assigned patch numbers (#459)
+
+### Fixed
+
+- Validate PR titles with read-only pull_request permissions
+- Honor format overrides with explicit boot paths
+- Fixup! feat(prereqs): enforce opt-in dependency version constraints
+- Fixup! feat(prereqs): enforce opt-in dependency version constraints
+- Retain equivalent upstream branch entries
+- Allow mcp servers to run long commands without timing out (#402)
+- Limit sources comparison to changes
+- Resolve symlinks when computing repo-relative lock paths
+- Use symlink-aware repo paths in changed and history
+- Follow dangling symlinks in RepoRelPath
+- Drop unused strings import after merging main
+- Bound symlink resolution to avoid infinite recursion on cyclic links
+- Clean up unique bootstrap roots and init unique shells
+- Address parallel build review feedback
+- Preserve shared bootstrap caches during unique root cleanup
+- Skip unique root discovery during dry runs
+- Disable yum cache for unique roots
+- Refresh CLI docs and snapshots for pflag update
+- Avoid shared image tag races
+- Compress gzip repacks with klauspost/compress (#441)
+- Select catalog plans by exact name
+- Group patch-add tags with existing Patch tags (#366)
+
 ## [1.1.0] - 2026-10-08
 
 ### Added
