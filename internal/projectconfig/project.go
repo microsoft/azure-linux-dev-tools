@@ -93,6 +93,13 @@ func (cfg *ProjectConfig) Validate() error {
 // component definitions are validated here rather than per config file, because
 // override merging lets a single file hold a partial definition.
 func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
+	return cfg.validateWithSpecComponents(withoutLockfile, nil)
+}
+
+func (cfg *ProjectConfig) validateWithSpecComponents(
+	withoutLockfile bool,
+	specComponentNames map[string]struct{},
+) error {
 	err := projectConfigValidator.Struct(cfg)
 	if err != nil {
 		return fmt.Errorf("config error:\n%w", err)
@@ -128,7 +135,7 @@ func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
 		return err
 	}
 
-	if err := validateTmtDistGit(cfg.Tmt, cfg.Components); err != nil {
+	if err := validateTmtDistGit(cfg.Tmt, cfg.Components, specComponentNames); err != nil {
 		return err
 	}
 

@@ -348,16 +348,20 @@ func resolveComponentTMTTests(
 	// Resolve test names before choosing a source category so --test can itself
 	// disambiguate mixed mappings when all selected names use the same source.
 	selected := selectTMTTests(allTests, selectors, "")
+	explicitTestSource := testSource != ""
 	if testSource == "" {
 		testSource = inferComponentTestSource(componentName, allTests, selected, sourceDir)
 	}
 
 	resolved := selectTMTTests(selected, nil, testSource)
+	if explicitTestSource && len(resolved) != len(selected) {
+		return nil, fmt.Errorf("component %#q has explicitly selected TMT tests that do not match '--test-source %s'", componentName, testSource)
+	}
 
 	switch {
 	case len(resolved) > 0:
 		// Use the selected catalog test(s) as-is.
-	case len(selectors) > 0 || (testSource != "" && sourceDir == ""):
+	case len(selectors) > 0 || explicitTestSource:
 		return nil, fmt.Errorf("component %#q has no selected TMT tests", componentName)
 	case sourceDir == "":
 		return nil, fmt.Errorf(
@@ -647,10 +651,6 @@ func preflightTMTTests(resolved []projectconfig.ResolvedTest, sourceDir string, 
 
 		if err := validateTMTTestName(test.Name); err != nil {
 			return err
-		}
-
-		if sourceDir != "" && config.Source.GitURL != "" {
-			return fmt.Errorf("test %#q declares 'tmt.source' and cannot be combined with '--source-dir'", test.Name)
 		}
 
 		if sourceDir == "" && (config.Source.GitURL == "" || config.Source.Ref == "") {

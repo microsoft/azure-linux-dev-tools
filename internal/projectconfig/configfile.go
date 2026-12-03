@@ -99,13 +99,19 @@ type TmtDistGitConfig struct {
 }
 
 // validateTmtDistGit rejects enabled components that are not defined in the project.
-func validateTmtDistGit(tmt *TmtDiscoveryConfig, components map[string]ComponentConfig) error {
+func validateTmtDistGit(
+	tmt *TmtDiscoveryConfig,
+	components map[string]ComponentConfig,
+	specComponentNames map[string]struct{},
+) error {
 	if tmt == nil || tmt.DistGit == nil {
 		return nil
 	}
 
 	for _, name := range tmt.DistGit.EnabledComponents {
-		if _, ok := components[name]; !ok {
+		_, explicit := components[name]
+		_, discovered := specComponentNames[name]
+		if !explicit && !discovered {
 			return fmt.Errorf("%w: %#q", ErrUndefinedTmtDistGitComponent, name)
 		}
 	}
