@@ -26,9 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Spec editing and overlays**
   - **Structural editor is now the default.** Component workflows use the
-    structural editor without additional options. Replace
-    `--spec-editor experimental`, which is no longer accepted, with
-    `--spec-editor structural` or omit the flag. The legacy editor remains
+    structural editor without additional options. **Breaking change:** the
+    former `--spec-editor experimental` value is no longer accepted; replace it
+    with `--spec-editor structural` or omit the flag. The legacy editor remains
     available with `--spec-editor legacy`, but is deprecated and prints a warning.
     ([#452](https://github.com/microsoft/azure-linux-dev-tools/pull/452))
 - **Images**
@@ -45,8 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with the spec's existing Patch tags.
     ([#366](https://github.com/microsoft/azure-linux-dev-tools/pull/366))
 - **Images**
-  - **Format overrides.** `--format` now takes effect when the image definition
-    also specifies explicit boot paths.
+  - **Format overrides.** `azldev image boot` now honors `--format` when an
+    explicit `--image-path` is provided, including paths whose filename
+    extension does not identify the disk image's actual format.
     ([#377](https://github.com/microsoft/azure-linux-dev-tools/pull/377))
 - **Components**
   - **Change detection.** Skip rendered-source comparisons for unchanged
