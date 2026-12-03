@@ -110,6 +110,7 @@ func validateTmtDistGit(
 
 	for _, name := range tmt.DistGit.EnabledComponents {
 		_, explicit := components[name]
+
 		_, discovered := specComponentNames[name]
 		if !explicit && !discovered {
 			return fmt.Errorf("%w: %#q", ErrUndefinedTmtDistGitComponent, name)

@@ -69,10 +69,12 @@ plan = "/catalog"`)
 				require.NotNil(t, component.Tests.Tmt)
 				assert.Equal(t, []TestRef{{Name: "catalog"}}, component.Tests.Tests)
 				assert.Equal(t, TestKindFunctional, component.Tests.Tmt.Kind)
+
 				wantPlan := "/smoke"
 				if order[1] == declaration {
 					wantPlan = "/declaration"
 				}
+
 				assert.Equal(t, wantPlan, component.Tests.Tmt.Plan)
 				resolved, err := ResolveComponentConfig(component, cfg.DefaultComponentConfig, ComponentConfig{}, nil, nil)
 				require.NoError(t, err)
@@ -1858,6 +1860,7 @@ func TestLoadAndResolveProjectConfig_TmtDistGit(t *testing.T) {
 
 func TestLoadAndResolveProjectConfig_TMTOptInForSpecDiscoveredComponent(t *testing.T) {
 	ctx := testctx.NewCtx()
+
 	files := map[string]string{
 		testConfigPath: `includes = ["tests/tmt.tests.toml"]
 [component-groups.core]
@@ -1891,9 +1894,12 @@ specs = ["SPECS/**/*.spec"]
 [tmt.dist-git]
 enabled-components = ["systemd"]
 `
+
 	require.NoError(t, fileutils.MkdirAll(ctx.FS(), "/project/SPECS"))
 	require.NoError(t, fileutils.WriteFile(ctx.FS(), testConfigPath, []byte(configContents), fileperms.PrivateFile))
-	require.NoError(t, fileutils.WriteFile(ctx.FS(), "/project/SPECS/systemd.spec", []byte("Name: systemd\n"), fileperms.PrivateFile))
+	require.NoError(t, fileutils.WriteFile(
+		ctx.FS(), "/project/SPECS/systemd.spec", []byte("Name: systemd\n"), fileperms.PrivateFile,
+	))
 
 	config, err := loadAndResolveProjectConfig(ctx.FS(), loadOptions{}, testConfigPath)
 	require.NoError(t, err)
