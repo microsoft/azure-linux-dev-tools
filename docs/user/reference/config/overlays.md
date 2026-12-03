@@ -484,6 +484,11 @@ The `patch-add` overlay copies a patch file into the component's sources and reg
 in the spec. If the spec has a `%patchlist` section, the filename is appended there; otherwise,
 a `PatchN` tag is added with the next available number.
 
+When the structural editor adds a `PatchN` tag, an info-level log reports the patch
+filename and assigned number. No number is reported for `%patchlist` entries or
+the legacy editor. This does not add a `%patch` application line; specs that apply
+patches explicitly still need that line in `%prep`.
+
 ```toml
 [[components.mypackage.overlays]]
 type = "patch-add"
