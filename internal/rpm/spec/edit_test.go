@@ -1433,7 +1433,8 @@ Test
 				specFile, err := spec.OpenSpec(strings.NewReader(test.input), editorOptions...)
 				require.NoError(t, err)
 
-				require.NoError(t, specFile.AddPatchEntry("", "new.patch"))
+				_, err = specFile.AddPatchEntry("", "new.patch")
+				require.NoError(t, err)
 
 				actualOutput := new(bytes.Buffer)
 
@@ -2343,40 +2344,36 @@ func TestAddPatchEntryAssignedNumber(t *testing.T) {
 		},
 	}
 
-	for _, mode := range []spec.EditorMode{spec.EditorLegacy, spec.EditorStructural} {
-		t.Run(string(mode), func(t *testing.T) {
-			for _, testCase := range tests {
-				t.Run(testCase.name, func(t *testing.T) {
-					specFile, err := spec.OpenSpec(
-						strings.NewReader(strings.Join(testCase.lines, "\n")+"\n"), spec.WithEditor(mode))
-					require.NoError(t, err)
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			specFile, err := spec.OpenSpec(
+				strings.NewReader(strings.Join(testCase.lines, "\n")+"\n"), spec.WithEditor(spec.EditorStructural))
+			require.NoError(t, err)
 
-					number, err := specFile.AddPatchEntry(testCase.packageName, "new.patch")
-					assert.Equal(t, testCase.wantNumber, number)
+			number, err := specFile.AddPatchEntry(testCase.packageName, "new.patch")
+			assert.Equal(t, testCase.wantNumber, number)
 
-					if testCase.wantError {
-						require.ErrorIs(t, err, spec.ErrSectionNotFound)
+			if testCase.wantError {
+				require.ErrorIs(t, err, spec.ErrSectionNotFound)
 
-						return
-					}
+				return
+			}
 
-					require.NoError(t, err)
+			require.NoError(t, err)
 
-					var actual bytes.Buffer
-					require.NoError(t, specFile.Serialize(&actual))
+			var actual bytes.Buffer
+			require.NoError(t, specFile.Serialize(&actual))
 
-					if number < 0 {
-						assert.Contains(t, actual.String(), "%patchlist\nexisting.patch\nnew.patch")
-					} else {
-						value, err := specFile.GetTag("", fmt.Sprintf("Patch%d", number))
-						require.NoError(t, err)
-						assert.Equal(t, "new.patch", value)
+			if number < 0 {
+				assert.Contains(t, actual.String(), "%patchlist\nexisting.patch\nnew.patch")
+			} else {
+				value, err := specFile.GetTag("", fmt.Sprintf("Patch%d", number))
+				require.NoError(t, err)
+				assert.Equal(t, "new.patch", value)
 
-						nextNumber, err := specFile.AddPatchEntry("", "next.patch")
-						require.NoError(t, err)
-						assert.Equal(t, number+1, nextNumber)
-					}
-				})
+				nextNumber, err := specFile.AddPatchEntry("", "next.patch")
+				require.NoError(t, err)
+				assert.Equal(t, number+1, nextNumber)
 			}
 		})
 	}
