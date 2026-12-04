@@ -7,6 +7,53 @@ All notable changes to `azldev` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-04
+
+### Added
+
+- **Components**
+  - **Per-component lockless preview.** Select exact component names in
+    `lockless-components.txt` beside the top-level `azldev.toml`, or add and
+    refresh them with `azldev component make-lockless`. Listed components use
+    generated upstream-commit configuration and committed rendered history;
+    unlisted components continue to use lock files. Both modes can be processed
+    together by render, source preparation, change detection, query, and build
+    commands.
+    ([#430](https://github.com/microsoft/azure-linux-dev-tools/pull/430))
+  - **Committed dist-git extraction.** Use `azldev component dist-git-repo` to
+    export a component's committed rendered files and history as a standalone
+    dist-git repository. Lockless queries and builds use the same history with
+    `rpmautospec`, so rendered changes must be committed before those commands run.
+    ([#430](https://github.com/microsoft/azure-linux-dev-tools/pull/430))
+- **Component tests**
+  - **Component-scoped TMT metadata.** Opt components into TMT with
+    `[components.<name>.tests.tmt]`, inherit shared settings from
+    `[default-component-config.tests.tmt]`, and override the test kind,
+    required capabilities, source, or plan per component.
+    ([#451](https://github.com/microsoft/azure-linux-dev-tools/pull/451))
+
+### Changed
+
+- **Components**
+  - **Lockless mode selection.** **Breaking change:** remove the global
+    `--without-lockfile` flag. Add components to `lockless-components.txt` or
+    run `azldev component make-lockless` instead. A missing or empty selection
+    file keeps every component on the lock-file workflow.
+    ([#430](https://github.com/microsoft/azure-linux-dev-tools/pull/430))
+
+### Fixed
+
+- **Components**
+  - **Lockless release history.** Preserve `Release` formatting, autorelease
+    changelog entries and dates, prerelease migration counters, and upstream
+    autorelease offsets when rendering from committed history. Lockless
+    comparisons now consistently use the component output committed at `HEAD`.
+    ([#430](https://github.com/microsoft/azure-linux-dev-tools/pull/430))
+  - **Lockless source integrity.** Validate build payloads against the committed
+    `sources` manifest and rebuild archives modified by overlays instead of
+    expecting their post-overlay hashes in lookaside storage.
+    ([#430](https://github.com/microsoft/azure-linux-dev-tools/pull/430))
+
 ## [1.2.0] - 2026-12-03
 
 ### Added
