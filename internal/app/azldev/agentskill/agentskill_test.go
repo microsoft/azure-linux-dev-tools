@@ -89,6 +89,16 @@ func TestImageSkillDependencyGuidance(t *testing.T) {
 	}
 }
 
+func TestOverlaysSkillPatchNumberWarning(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-overlays", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "%autopatch -p1 -m N -M N")
+		assert.Contains(t, doc, "Without a matching replacement line, no check runs.")
+		assert.Contains(t, doc, "warning does not rewrite output or fail rendering.")
+	}
+}
+
 func TestOverlayMetadataSkillDocument(t *testing.T) {
 	params := testParams()
 	params.Bindings = agentskill.Bindings{RenderedSpecsDir: "build/specs"}

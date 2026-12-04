@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -526,7 +527,7 @@ func (p *sourcePreparerImpl) applyOverlays(
 		return nil, err
 	}
 
-	if err := p.applyOverlayList(allOverlays, sourcesDirPath, absSpecPath); err != nil {
+	if err := p.applyOverlayList(component.GetName(), allOverlays, sourcesDirPath, absSpecPath); err != nil {
 		return nil, fmt.Errorf("failed to apply overlays for component %#q:\n%w", component.GetName(), err)
 	}
 
@@ -1589,18 +1590,35 @@ func (p *sourcePreparerImpl) resolveSpecPath(
 // skipped here; they are handled separately by [ApplyArchiveOverlays], which batches
 // extraction and repacking per archive.
 func (p *sourcePreparerImpl) applyOverlayList(
-	overlays []projectconfig.ComponentOverlay, sourcesDirPath, absSpecPath string,
+	componentName string, overlays []projectconfig.ComponentOverlay, sourcesDirPath, absSpecPath string,
 ) error {
+	selectedNumbers := singlePatchAutopatchNumbers(overlays)
+
+	var unmatchedPatches []addedPatch
+
+	onPatchAdded := func(patch addedPatch) {
+		if len(selectedNumbers) > 0 && !selectedNumbers[strings.TrimLeft(strconv.Itoa(patch.number), "0")] {
+			unmatchedPatches = append(unmatchedPatches, patch)
+		}
+	}
+
 	for _, overlay := range overlays {
 		if overlay.ModifiesArchive() {
 			continue
 		}
 
-		if err := ApplyOverlayToSources(
-			p.dryRunnable, p.fs, overlay, sourcesDirPath, absSpecPath, p.specOptions()...,
+		if err := applyOverlayToSources(
+			p.dryRunnable, p.fs, overlay, sourcesDirPath, absSpecPath, onPatchAdded, p.specOptions()...,
 		); err != nil {
 			return fmt.Errorf("failed to apply %#q overlay:\n%w", overlay.Type, err)
 		}
+	}
+
+	for _, patch := range unmatchedPatches {
+		slog.Warn("Patch application overlay may be stale: assigned number has no matching "+
+			"'%autopatch -p1 -m N -M N' selection in 'spec-search-replace' replacements; "+
+			"review patch ranges after updating upstream",
+			"component", componentName, "file", patch.filename, "assigned_number", patch.number)
 	}
 
 	return nil

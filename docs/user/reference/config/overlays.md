@@ -489,6 +489,21 @@ filename and assigned number. No number is reported for `%patchlist` entries or
 the legacy editor. This does not add a `%patch` application line; specs that apply
 patches explicitly still need that line in `%prep`.
 
+In both locked and lockless workflows, a narrowly scoped warning checks for stale
+patch numbers when a `spec-search-replace` overlay's replacement contains a literal
+`%autopatch -p1 -m N -M N` line with equal numeric bounds. After all overlays succeed,
+each added patch with a known assigned number is compared with the collected selections.
+If its number is absent, a warning names the component, patch file, and assigned number.
+Review both the existing-patch range and the new patch's selection after updating upstream.
+
+No matching replacement line means no check; components using only `patch-add` and
+`%autosetup` do not trigger it. Legacy-editor and `%patchlist` additions are skipped
+because their assigned numbers are unavailable. This is an overlay-consistency
+heuristic, not validation of the final spec or actual patch application: macros,
+conditionals, other command forms, and later edits are not evaluated. Mixed application
+strategies may warn even when another command applies the patch. The warning does not
+fail rendering or change rendered specs, fingerprints, or lockfiles.
+
 ```toml
 [[components.mypackage.overlays]]
 type = "patch-add"
