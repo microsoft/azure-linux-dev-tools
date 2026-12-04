@@ -78,6 +78,24 @@ plan = "/plans/example"
 After associating `example-tmt` with a component, run it locally with
 `azldev component test <component> --image-path <image.qcow2> --rpm <package.rpm>`.
 
+### Dist-git TMT Tests
+
+The legacy top-level `[tmt.dist-git]` section is a separate, explicit list for
+dist-git discovery. Listing a component here does not declare a
+[component TMT test](#component-tmt-tests). Listed components need no `[tests.<name>]` entry: the test
+source is the component's prepared sources (see
+[`azldev component prepare-sources`](../cli/azldev_component_prepare-sources.md)),
+and consumers read the list from `azldev config dump`.
+
+```toml
+[tmt.dist-git]
+enabled-components = ["bash", "util-linux"]
+```
+
+| Field | TOML Key | Type | Description |
+|-------|----------|------|-------------|
+| Enabled components | `enabled-components` | string array | Names of defined components. Entries must be unique across all config files; an undefined component is an error. |
+
 ### Pytest Fields
 
 The `[tests.<name>.pytest]` subtable configures a pytest run. azldev validates
@@ -160,6 +178,47 @@ tests = [{ group = "multi-sku-tests", sku-groups = ["multi-sku-amd64", "multi-sk
 
 `sku-groups` is only valid on image test references; it is rejected on component
 tests and on `[test-groups]` members.
+
+### Component TMT Tests
+
+Declare `[components.<name>.tests.tmt]` to opt a source component into TMT.
+An empty table is enough. The resolver appends a test named `<name>` after
+the component's catalog references; no `[tests.<name>]` definition is needed.
+For example, Azure Linux sets shared defaults and opts in individual packages:
+
+```toml
+[default-component-config.tests.tmt]
+kind = "functional"
+required-capabilities = ["machine-bootable"]
+
+[components.bash.tests.tmt]
+[components.hostname.tests.tmt]
+[components.selinux-policy.tests.tmt]
+[components.util-linux.tests.tmt]
+```
+
+The defaults alone do not opt in any component. Here the resolved test `bash`
+is functional and requires a machine-bootable image. A component can override
+`kind` or replace `required-capabilities` (`[]` clears the inherited list).
+
+Without a `source`, pass the component's prepared directory containing the fmf
+tree to `azldev component test` with `--source-dir`. With `--provision local`,
+omit `plan` to run all enabled plans, or set `plan` to one absolute plan name
+to run only that plan. `--provision virtual` requires a plan name.
+
+To use plans from another repository instead, set `source` to its Git URL and
+full commit SHA. Azure Linux's `systemd` declaration overrides both the source
+and the plan:
+
+```toml
+[components.systemd.tests.tmt]
+source = { git-url = "https://src.fedoraproject.org/tests/systemd.git", ref = "531c815646006b8503e547f2da10862426d1d5b4" }
+plan = "/plans/ci"
+```
+
+The source pin fixes the plan revision, not the refs in its `discover` steps.
+A plan can still fetch external tests, even with `--source-dir`; check those
+refs separately when a run must be reproducible.
 
 ## SKU Groups
 

@@ -658,6 +658,10 @@ sidecars, and `.no-change-rebuild` markers. Render-only commits therefore select
 the component for rebuilding even when its configuration and upstream pin are
 unchanged. `sources-change` still reports only changes to the `sources` manifest.
 
+Project repositories may be linked Git worktrees, including worktrees created
+with relative paths. History-aware operations read the linked worktree's HEAD
+and shared repository objects.
+
 ## Emit Agent Files for the Preview Mode
 
 `azldev docs agent install` includes both workflows, selected per component by
