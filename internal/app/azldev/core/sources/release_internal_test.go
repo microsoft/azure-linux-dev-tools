@@ -234,7 +234,7 @@ func TestSourcePreparer_ReleaseFormattingByLockMode(t *testing.T) {
 				overlay := projectconfig.ComponentOverlay{
 					Type: projectconfig.ComponentOverlayUpdateSpecTag, Tag: "Release", Value: "2%{?dist}",
 				}
-				require.NoError(t, preparer.applyOverlayList([]projectconfig.ComponentOverlay{overlay},
+				require.NoError(t, preparer.applyOverlayList("curl", []projectconfig.ComponentOverlay{overlay},
 					filepath.Dir(specPath), specPath))
 
 				prefix := "Release: "

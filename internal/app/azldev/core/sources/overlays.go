@@ -30,6 +30,36 @@ import (
 // overlay that found no matches).
 var ErrOverlayDidNotApply = errors.New("overlay did not apply to target")
 
+var singlePatchAutopatchPattern = regexp.MustCompile(
+	`(?m)^[\t ]*%autopatch[\t ]+-p1[\t ]+-m[\t ]+([0-9]+)[\t ]+-M[\t ]+([0-9]+)[\t ]*\r?$`,
+)
+
+type addedPatch struct {
+	filename string
+	number   int
+}
+
+func singlePatchAutopatchNumbers(overlays []projectconfig.ComponentOverlay) map[string]bool {
+	numbers := make(map[string]bool)
+
+	for _, overlay := range overlays {
+		if overlay.Type != projectconfig.ComponentOverlaySearchAndReplaceInSpec {
+			continue
+		}
+
+		for _, match := range singlePatchAutopatchPattern.FindAllStringSubmatch(overlay.Replacement, -1) {
+			minimum := strings.TrimLeft(match[1], "0")
+
+			maximum := strings.TrimLeft(match[2], "0")
+			if minimum == maximum {
+				numbers[minimum] = true
+			}
+		}
+	}
+
+	return numbers
+}
+
 // isSpecFile returns true if the given file path refers to a spec file.
 func isSpecFile(filePath string) bool {
 	return strings.HasSuffix(filePath, ".spec")
@@ -45,9 +75,20 @@ func ApplyOverlayToSources(
 	overlay projectconfig.ComponentOverlay,
 	sourcesDirPath, specPath string, options ...spec.OpenOption,
 ) error {
+	return applyOverlayToSources(dryRunnable, fs, overlay, sourcesDirPath, specPath, nil, options...)
+}
+
+func applyOverlayToSources(
+	dryRunnable opctx.DryRunnable,
+	fs opctx.FS,
+	overlay projectconfig.ComponentOverlay,
+	sourcesDirPath, specPath string,
+	onPatchAdded func(addedPatch),
+	options ...spec.OpenOption,
+) error {
 	// Apply the spec component, if any.
 	if overlay.ModifiesSpec() {
-		err := ApplySpecOverlayToFileInPlace(fs, overlay, specPath, options...)
+		err := applySpecOverlayToFileInPlace(fs, overlay, specPath, onPatchAdded, options...)
 		if err != nil {
 			return err
 		}
@@ -81,6 +122,13 @@ func ApplyOverlayToSources(
 func ApplySpecOverlayToFileInPlace(
 	fs opctx.FS, overlay projectconfig.ComponentOverlay, specPath string, options ...spec.OpenOption,
 ) error {
+	return applySpecOverlayToFileInPlace(fs, overlay, specPath, nil, options...)
+}
+
+func applySpecOverlayToFileInPlace(
+	fs opctx.FS, overlay projectconfig.ComponentOverlay, specPath string,
+	onPatchAdded func(addedPatch), options ...spec.OpenOption,
+) error {
 	specFile, err := fs.Open(specPath)
 	if err != nil {
 		return fmt.Errorf("failed to open spec %#q for reading:\n%w", specPath, err)
@@ -93,7 +141,7 @@ func ApplySpecOverlayToFileInPlace(
 		return fmt.Errorf("failed to load spec %#q:\n%w", specPath, err)
 	}
 
-	err = ApplySpecOverlay(overlay, openedSpec)
+	err = applySpecOverlay(overlay, openedSpec, onPatchAdded)
 	if err != nil {
 		return fmt.Errorf("failed to apply overlay to spec %#q:\n%w", specPath, err)
 	}
@@ -117,9 +165,14 @@ func ApplySpecOverlayToFileInPlace(
 
 // ApplySpecOverlay applies a spec-based overlay to an opened spec. An error is returned if a non-spec
 // overlay is provided.
-//
-//nolint:cyclop,funlen,gocognit // This function's complexity is inflated by the big switch over overlay types.
 func ApplySpecOverlay(overlay projectconfig.ComponentOverlay, openedSpec *spec.Spec) error {
+	return applySpecOverlay(overlay, openedSpec, nil)
+}
+
+//nolint:cyclop,funlen,gocognit // This function's complexity is inflated by the big switch over overlay types.
+func applySpecOverlay(
+	overlay projectconfig.ComponentOverlay, openedSpec *spec.Spec, onPatchAdded func(addedPatch),
+) error {
 	//nolint:exhaustive // We intentionally ignore non-spec overlay types.
 	switch overlay.Type {
 	case projectconfig.ComponentOverlayAddSpecTag:
@@ -195,6 +248,10 @@ func ApplySpecOverlay(overlay projectconfig.ComponentOverlay, openedSpec *spec.S
 
 		if number >= 0 {
 			slog.Info("Added patch", "file", destFilename, "number", number)
+
+			if onPatchAdded != nil {
+				onPatchAdded(addedPatch{filename: destFilename, number: number})
+			}
 		}
 	case projectconfig.ComponentOverlayRemovePatch:
 		err := openedSpec.RemovePatchEntry(overlay.Filename)

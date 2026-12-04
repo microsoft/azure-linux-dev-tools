@@ -144,6 +144,15 @@ the config loads, so a missing field fails fast rather than at apply time.
 - To add a real `.patch` file (rather than an inline edit), use `patch-add`; it copies
   the `source` into the component sources and registers a `PatchN` tag or `%patchlist`
   entry.
+- In both locked and lockless workflows, replacement lines matching
+  `%autopatch -p1 -m N -M N` (equal literal numeric bounds) in `spec-search-replace`
+  overlays enable a stale-number warning. After all overlays succeed, each known
+  assigned `patch-add` number must appear in those selections to avoid the warning.
+  Without a matching replacement line, no check runs. Legacy-editor and `%patchlist`
+  additions are skipped. This is only an overlay-consistency heuristic: other
+  application strategies may cause false positives, and final spec edits, macros,
+  conditionals, and actual application are not verified. Review application ranges
+  after upstream updates; the warning does not rewrite output or fail rendering.
 
 ## Document intent with `metadata`
 
