@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	gogit "github.com/go-git/go-git/v5"
+	gogit "github.com/go-git/go-git/v6"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/components"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/components/components_testutils"
@@ -494,7 +494,7 @@ source = 'input.txt'
 
 	for path, content := range working {
 		require.NoError(t, fileutils.WriteFile(env.FS(), filepath.Join("/project", path), content, fileperms.PublicFile))
-		file, err := worktree.Filesystem.Create(path)
+		file, err := worktree.Filesystem().Create(path)
 		require.NoError(t, err)
 		_, err = file.Write(content)
 		require.NoError(t, err)

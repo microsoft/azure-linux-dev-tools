@@ -46,7 +46,7 @@ func TestNewComponentTestCmd(t *testing.T) {
 	assert.NotNil(t, cmd.RunE)
 
 	for _, name := range []string{
-		"image-path", "rpm", "test", "work-dir", "provision", "source-dir", "plan", "from-spec",
+		"image-path", "rpm", "test", "test-source", "work-dir", "provision", "source-dir", "plan", "from-spec",
 	} {
 		assert.NotNil(t, cmd.Flags().Lookup(name), "%s flag should be registered", name)
 	}

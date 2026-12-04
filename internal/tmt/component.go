@@ -31,11 +31,12 @@ import (
 
 // Options holds options for running component TMT tests locally.
 type Options struct {
-	ImagePath string
-	RPMPaths  []string
-	Tests     []string
-	WorkDir   string
-	Provision string
+	ImagePath  string
+	RPMPaths   []string
+	Tests      []string
+	TestSource TestSource
+	WorkDir    string
+	Provision  string
 	// SourceDir points tmt straight at a local fmf tree instead of cloning the
 	// catalog 'source' — any directory with an fmf root works, whether produced
 	// by 'azldev component render' (with render.skip-file-filter=true) or
@@ -51,6 +52,14 @@ type Options struct {
 	// '--from-spec' behavior for existing invocations.
 	FromSpec bool
 }
+
+// TestSource selects which source category of component TMT mappings to run.
+type TestSource string
+
+const (
+	TestSourceDistGit  TestSource = "dist-git"
+	TestSourceExternal TestSource = "external"
+)
 
 type tmtSource struct {
 	GitURL string `toml:"git-url"`
@@ -154,7 +163,9 @@ func RunComponentTests(env *azldev.Env, componentName string, options *Options) 
 		}
 	}
 
-	resolved, err := resolveComponentTMTTests(env, componentName, options.Tests, sourceDir, options.Plan)
+	resolved, err := resolveComponentTMTTests(
+		env, componentName, options.Tests, sourceDir, options.Plan, options.TestSource,
+	)
 	if err != nil {
 		return err
 	}
@@ -200,6 +211,10 @@ func RunComponentTests(env *azldev.Env, componentName string, options *Options) 
 }
 
 func validateComponentTestOptions(env *azldev.Env, options *Options) error {
+	if options.TestSource != "" && options.TestSource != TestSourceDistGit && options.TestSource != TestSourceExternal {
+		return fmt.Errorf("invalid '--test-source' value %q; must be 'dist-git' or 'external'", options.TestSource)
+	}
+
 	if err := validateTMTProvisionOptions(options.Provision, options.ImagePath); err != nil {
 		return err
 	}
@@ -305,7 +320,12 @@ func resolveComponentRenderedSpecDir(env *azldev.Env, componentName string) (str
 }
 
 func resolveComponentTMTTests(
-	env *azldev.Env, componentName string, selectors []string, sourceDir string, planOverride string,
+	env *azldev.Env,
+	componentName string,
+	selectors []string,
+	sourceDir string,
+	planOverride string,
+	testSource TestSource,
 ) ([]projectconfig.ResolvedTest, error) {
 	resolver := components.NewResolver(env)
 
@@ -325,15 +345,26 @@ func resolveComponentTMTTests(
 		return nil, fmt.Errorf("resolve tests for component %#q:\n%w", componentName, err)
 	}
 
-	// A selector (--test) that matches nothing is always an error, whether or
-	// not the component has any catalog tmt tests at all: silently falling
-	// through to ad-hoc synthesis would mask a typo'd --test name.
-	resolved := selectTMTTests(allTests, selectors)
+	// Resolve test names before choosing a source category so --test can itself
+	// disambiguate mixed mappings when all selected names use the same source.
+	selected := selectTMTTests(allTests, selectors, "")
+
+	explicitTestSource := testSource != ""
+	if testSource == "" {
+		testSource = inferComponentTestSource(componentName, allTests, selected, sourceDir)
+	}
+
+	resolved := selectTMTTests(selected, nil, testSource)
+	if len(selectors) > 0 && len(resolved) != len(selected) {
+		return nil, fmt.Errorf(
+			"component %#q has explicitly selected TMT tests that do not match '--test-source %s'",
+			componentName, testSource)
+	}
 
 	switch {
 	case len(resolved) > 0:
 		// Use the selected catalog test(s) as-is.
-	case len(selectors) > 0:
+	case len(selectors) > 0 || explicitTestSource:
 		return nil, fmt.Errorf("component %#q has no selected TMT tests", componentName)
 	case sourceDir == "":
 		return nil, fmt.Errorf(
@@ -344,7 +375,7 @@ func resolveComponentTMTTests(
 		// component itself, with no 'source' (unused once a source dir is given).
 		resolved = []projectconfig.ResolvedTest{{
 			Name:       componentName,
-			Definition: projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{"plan": planOverride}},
+			Definition: projectconfig.TestDefinition{Type: tmtProgram, Tmt: map[string]any{"plan": planOverride}},
 		}}
 	}
 
@@ -353,6 +384,58 @@ func resolveComponentTMTTests(
 	}
 
 	return resolved, nil
+}
+
+func inferComponentTestSource(
+	componentName string,
+	allTests []projectconfig.ResolvedTest,
+	selected []projectconfig.ResolvedTest,
+	sourceDir string,
+) TestSource {
+	hasDistGit, hasExternal := componentTMTSourceKinds(allTests)
+	if hasDistGit && hasExternal {
+		slog.Warn("component has both dist-git and external TMT mappings; azldev is selecting one source category",
+			"component", componentName,
+			"hint", "pass '--test-source dist-git' or '--test-source external' to choose explicitly")
+
+		selectedDistGit, selectedExternal := componentTMTSourceKinds(selected)
+		switch {
+		case selectedDistGit && !selectedExternal:
+			return TestSourceDistGit
+		case selectedExternal && !selectedDistGit:
+			return TestSourceExternal
+		case sourceDir != "":
+			return TestSourceDistGit
+		default:
+			return TestSourceExternal
+		}
+	}
+
+	if hasDistGit {
+		return TestSourceDistGit
+	}
+
+	if hasExternal {
+		return TestSourceExternal
+	}
+
+	return ""
+}
+
+func componentTMTSourceKinds(tests []projectconfig.ResolvedTest) (hasDistGit, hasExternal bool) {
+	for _, test := range tests {
+		if test.Definition.Type != tmtProgram {
+			continue
+		}
+
+		if _, external := test.Definition.Tmt["source"]; external {
+			hasExternal = true
+		} else {
+			hasDistGit = true
+		}
+	}
+
+	return hasDistGit, hasExternal
 }
 
 // overrideTMTPlan returns a copy of tests with 'tmt.plan' set to plan,
@@ -587,10 +670,19 @@ func preflightTMTTests(resolved []projectconfig.ResolvedTest, sourceDir string, 
 	return nil
 }
 
-func selectTMTTests(tests []projectconfig.ResolvedTest, selectors []string) []projectconfig.ResolvedTest {
+func selectTMTTests(
+	tests []projectconfig.ResolvedTest,
+	selectors []string,
+	testSource TestSource,
+) []projectconfig.ResolvedTest {
 	result := make([]projectconfig.ResolvedTest, 0, len(tests))
 	for _, test := range tests {
-		if test.Definition.Type != "tmt" {
+		if test.Definition.Type != tmtProgram {
+			continue
+		}
+
+		_, external := test.Definition.Tmt["source"]
+		if (testSource == TestSourceExternal) != external && testSource != "" {
 			continue
 		}
 
