@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/cmds/downloadsources"
@@ -44,7 +45,7 @@ func buildLocklessComponent(
 		return results, err
 	}
 
-	if err := downloadDistGitSources(env, component, dir); err != nil {
+	if err := downloadDistGitSources(env, component, dir, options.MockConfigOpts); err != nil {
 		return results, err
 	}
 
@@ -73,7 +74,9 @@ func buildLocklessComponent(
 		options.NoCheck, options.LocalRepoWithPublishPath)
 }
 
-func downloadDistGitSources(env *azldev.Env, component components.Component, dir string) error {
+func downloadDistGitSources(
+	env *azldev.Env, component components.Component, dir string, mockOpts map[string]string,
+) error {
 	var manager sourceproviders.SourceManager
 
 	if len(component.GetConfig().SourceFiles) > 0 {
@@ -93,6 +96,11 @@ func downloadDistGitSources(env *azldev.Env, component components.Component, dir
 	}
 
 	lines, err := readDistGitSourcesManifest(env, dir)
+	if err != nil {
+		return err
+	}
+
+	vendor, err := committedVendorSource(component.GetConfig().SourceFiles, lines)
 	if err != nil || lines == nil {
 		return err
 	}
@@ -103,8 +111,29 @@ func downloadDistGitSources(env *azldev.Env, component components.Component, dir
 		}
 	}
 
+	if err := downloadMissingDistGitInputs(env, component.GetName(), dir, lines, vendor.Filename); err != nil {
+		return err
+	}
+
+	if vendor.Filename != "" && !env.DryRun() {
+		runner, err := newVendorRunner(env, mockOpts)
+		if err != nil {
+			return err
+		}
+
+		if err := sources.RegenerateDistGitVendor(env, component, dir, runner, vendor); err != nil {
+			return fmt.Errorf("regenerating committed Go vendor source:\n%w", err)
+		}
+	}
+
+	return validateDistGitSources(env, component.GetName(), dir, lines)
+}
+
+func downloadMissingDistGitInputs(
+	env *azldev.Env, name, dir string, lines []fedorasource.SourcesFileLine, vendorName string,
+) error {
 	for _, line := range lines {
-		if line.Entry == nil {
+		if line.Entry == nil || line.Entry.Filename == vendorName {
 			continue
 		}
 
@@ -114,17 +143,54 @@ func downloadDistGitSources(env *azldev.Env, component components.Component, dir
 		}
 
 		if !exists {
+			var skip []string
+			if vendorName != "" {
+				skip = []string{vendorName}
+			}
+
 			if err := downloadsources.DownloadSources(env, &downloadsources.DownloadSourcesOptions{
-				Directory: dir, ComponentName: component.GetName(),
+				Directory: dir, ComponentName: name, SkipFilenames: skip,
 			}); err != nil {
 				return fmt.Errorf("downloading dist-git sources:\n%w", err)
 			}
 
-			break
+			return nil
 		}
 	}
 
-	return validateDistGitSources(env, component.GetName(), dir, lines)
+	return nil
+}
+
+func committedVendorSource(
+	refs []projectconfig.SourceFileReference, lines []fedorasource.SourcesFileLine,
+) (projectconfig.SourceFileReference, error) {
+	for _, ref := range refs {
+		if ref.Origin.Type != projectconfig.OriginTypeGoVendor {
+			continue
+		}
+
+		for _, line := range lines {
+			entry := line.Entry
+			if entry == nil || entry.Filename != ref.Filename {
+				continue
+			}
+
+			if (ref.Hash != "" && !strings.EqualFold(ref.Hash, entry.Hash)) ||
+				(ref.HashType != "" && ref.HashType != entry.HashType) {
+				return ref, fmt.Errorf("vendor source %#q differs from the committed 'sources' manifest; "+
+					"render and commit before building", ref.Filename)
+			}
+
+			ref.Hash, ref.HashType = entry.Hash, entry.HashType
+
+			return ref, nil
+		}
+
+		return ref, fmt.Errorf("vendor source %#q missing from committed 'sources' manifest; "+
+			"render and commit before building", ref.Filename)
+	}
+
+	return projectconfig.SourceFileReference{}, nil
 }
 
 // readDistGitSourcesManifest parses the committed 'sources' manifest, returning

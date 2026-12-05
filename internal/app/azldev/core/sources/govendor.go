@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/components"
+	"github.com/microsoft/azure-linux-dev-tools/internal/global/opctx"
 	"github.com/microsoft/azure-linux-dev-tools/internal/govendor"
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders/fedorasource"
@@ -34,6 +35,20 @@ func WithRenderManifest() PreparerOption {
 
 func (p *sourcePreparerImpl) needsVendorInputs(config *projectconfig.ComponentConfig) bool {
 	return !p.renderManifest && config.HasGoVendorSources()
+}
+
+// RegenerateDistGitVendor generates a payload against an already-validated committed manifest entry.
+// It leaves the committed spec and manifest unchanged.
+func RegenerateDistGitVendor(
+	ctx opctx.Ctx, component components.Component, dir string, runner *mock.Runner, ref projectconfig.SourceFileReference,
+) error {
+	preparer := sourcePreparerImpl{fs: ctx.FS(), dryRunnable: ctx, goVendorRunner: runner}
+	// The manifest already contains the generated entry, even for a new Source.
+	ref.ReplaceUpstream = true
+	ref.ReplaceReason = "Restore the committed Go vendor payload"
+	_, err := preparer.generateVendorSource(ctx, component, dir, ref)
+
+	return err
 }
 
 type vendorComponent struct {

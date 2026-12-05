@@ -109,3 +109,7 @@ writes it under the configured filename without downloading or generating vendor
 does not verify archive bytes; preparation and builds do. Validate upgrades with source diffs,
 license review, and an offline RPM build; supported syntax does not guarantee
 arbitrary upstream packaging will continue to work.
+
+Lockless builds regenerate the vendor archive from the committed dist-git inputs
+and verify it against the committed `sources` entry. You do not need to upload
+the generated vendor archive to lookaside for these builds.

@@ -22,6 +22,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders/sourceproviders_test"
+	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/mock"
 	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/spec"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
@@ -42,10 +43,12 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 		failFetch   bool
 		failPayload bool
 		failArchive bool
+		vendor      bool
 		withoutGit  bool
 		bumpspec    bool
 	}{
 		{name: "local", sourceType: projectconfig.SpecSourceTypeLocal},
+		{name: "local with Go vendor source", sourceType: projectconfig.SpecSourceTypeLocal, vendor: true},
 		{name: "local without git", sourceType: projectconfig.SpecSourceTypeLocal, withoutGit: true},
 		{
 			name: "without git and bumpspec", sourceType: projectconfig.SpecSourceTypeLocal,
@@ -88,6 +91,18 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 					},
 				},
 			}
+
+			const vendorName = "vendor.tar.bz2"
+
+			if testCase.vendor {
+				config := env.Config.Components["curl"]
+				config.SourceFiles = append(config.SourceFiles, projectconfig.SourceFileReference{
+					Filename: vendorName, Origin: projectconfig.Origin{Type: projectconfig.OriginTypeGoVendor},
+				})
+				env.Config.Components["curl"] = config
+				env.CmdFactory.RegisterCommandInSearchPath(mock.MockBinary)
+			}
+
 			if testCase.failArchive {
 				config := env.Config.Components["curl"]
 				config.SourceFiles[0].Origin = projectconfig.Origin{Type: projectconfig.OriginTypeOverlay}
@@ -128,6 +143,13 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 					require.Equal(t, "curl", comp.GetName())
 					stageLocklessFetchedSources(t, env.FS(), dir, release, opts)
 
+					if testCase.vendor {
+						input := strings.Replace(renderTestSpec("1", release, "%autochangelog\n"),
+							"%changelog", "%prep\n%setup -q\n\n%changelog", 1)
+						require.NoError(t, fileutils.WriteFile(env.FS(), filepath.Join(dir, "curl.spec"),
+							[]byte(input), fileperms.PublicFile))
+					}
+
 					if testCase.failFetch {
 						return fetchErr
 					}
@@ -161,6 +183,17 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 			var autospecCalls []string
 
 			env.CmdFactory.RunAndGetOutputHandler = skipUpstreamAmend(func(cmd *exec.Cmd) (string, error) {
+				if testCase.vendor && cmd.Args[0] == mock.MockBinary {
+					require.Contains(t, strings.Join(cmd.Args, " "), "go_vendor_archive")
+					settings, err := fileutils.Glob(env.FS(), filepath.Join(env.Env.WorkDir(), "go-vendor/*/output/config.toml"))
+					require.NoError(t, err)
+					require.Len(t, settings, 1)
+					require.NoError(t, fileutils.WriteFile(env.FS(), filepath.Join(filepath.Dir(settings[0]), vendorName),
+						[]byte("generated vendor"), fileperms.PublicFile))
+
+					return "", nil
+				}
+
 				require.Equal(t, "rpmautospec", cmd.Args[0])
 				require.True(t, testCase.autorelease)
 				require.Equal(t, preparedDir, cmd.Dir)
@@ -175,7 +208,9 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 				return "4", nil
 			})
 			env.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
-				t.Fatalf("unexpected finalization command: %v", cmd.Args)
+				if !testCase.vendor || cmd.Args[0] != mock.MockBinary {
+					t.Fatalf("unexpected finalization command: %v", cmd.Args)
+				}
 
 				return nil
 			}
@@ -220,6 +255,12 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 				}
 
 				assertLocklessPreparedSourceTree(t, env.FS(), preparedDir, wantRelease, hash)
+
+				if testCase.vendor {
+					data, err := fileutils.ReadFile(env.FS(), filepath.Join(preparedDir, vendorName))
+					require.NoError(t, err)
+					assert.Equal(t, "generated vendor", string(data))
+				}
 			}
 
 			wantGit := !testCase.withoutGit || err != nil

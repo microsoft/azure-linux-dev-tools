@@ -22,6 +22,15 @@ func vendorPreparerOptions(
 		return nil, nil
 	}
 
+	runner, err := newVendorRunner(env, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	return []sources.PreparerOption{sources.WithGoVendorRunner(runner)}, nil
+}
+
+func newVendorRunner(env *azldev.Env, opts map[string]string) (*mock.Runner, error) {
 	_, distro, err := env.Distro()
 	if err != nil {
 		return nil, fmt.Errorf("resolving vendor generation distro:\n%w", err)
@@ -31,10 +40,8 @@ func vendorPreparerOptions(
 		return nil, errors.New("'go-vendor' sources require project distro 'mock-config'")
 	}
 
-	return []sources.PreparerOption{
-		sources.WithGoVendorRunner(mock.NewRunner(env, distro.MockConfigPath).
-			WithConfigOpts(opts).WithBaseDir(filepath.Join(env.WorkDir(), "go-vendor"))),
-	}, nil
+	return mock.NewRunner(env, distro.MockConfigPath).
+		WithConfigOpts(opts).WithBaseDir(filepath.Join(env.WorkDir(), "go-vendor")), nil
 }
 
 // gitRepoPreparerOptions returns the [sources.PreparerOption] values that enable
