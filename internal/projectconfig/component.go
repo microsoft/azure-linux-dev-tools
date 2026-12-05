@@ -479,6 +479,7 @@ func (c *ComponentConfig) MergeUpdatesFrom(other *ComponentConfig) error {
 	otherSourceConfigFile := other.SourceConfigFile
 	otherWithoutSourceConfigFile := *other
 	otherWithoutSourceConfigFile.SourceConfigFile = nil
+	otherWithoutSourceConfigFile.Tests = nil
 
 	err := mergo.Merge(c, &otherWithoutSourceConfigFile, mergo.WithOverride, mergo.WithAppendSlice)
 	if err != nil {
@@ -488,6 +489,8 @@ func (c *ComponentConfig) MergeUpdatesFrom(other *ComponentConfig) error {
 	if otherSourceConfigFile != nil {
 		c.SourceConfigFile = otherSourceConfigFile
 	}
+
+	c.Tests = mergeComponentTests(c.Tests, other.Tests)
 
 	if other.OverlayFiles != nil {
 		c.OverlayFiles = otherOverlayFiles
@@ -529,6 +532,7 @@ func (c *ComponentConfig) MergeOverridesFrom(other *ComponentConfig) error {
 	otherTopLevel.Render = ComponentRenderConfig{}
 	otherTopLevel.Publish = ComponentPublishConfig{}
 	otherTopLevel.SourceConfigFile = nil
+	otherTopLevel.Tests = nil
 
 	err := mergo.Merge(c, &otherTopLevel, mergo.WithOverride, mergo.WithAppendSlice)
 	if err != nil {
@@ -558,11 +562,53 @@ func (c *ComponentConfig) MergeOverridesFrom(other *ComponentConfig) error {
 		c.upstreamCommitConfigFile = other.upstreamCommitConfigFile
 	}
 
+	c.Tests = mergeComponentTests(c.Tests, other.Tests)
+
 	if other.OverlayFiles != nil {
 		c.OverlayFiles = otherOverlayFiles
 	}
 
 	return nil
+}
+
+func mergeComponentTests(base, update *ComponentTestsConfig) *ComponentTestsConfig {
+	if base == nil {
+		return deep.MustCopy(update)
+	}
+
+	result := deep.MustCopy(base)
+	if update == nil {
+		return result
+	}
+
+	result.Tests = append(result.Tests, deep.MustCopy(update.Tests)...)
+	if update.Tmt == nil {
+		return result
+	}
+
+	if result.Tmt == nil {
+		result.Tmt = deep.MustCopy(update.Tmt)
+
+		return result
+	}
+
+	if update.Tmt.Kind != "" {
+		result.Tmt.Kind = update.Tmt.Kind
+	}
+
+	if update.Tmt.Plan != "" {
+		result.Tmt.Plan = update.Tmt.Plan
+	}
+
+	if update.Tmt.RequiredCapabilities != nil {
+		result.Tmt.RequiredCapabilities = slices.Clone(update.Tmt.RequiredCapabilities)
+	}
+
+	if update.Tmt.Source != nil {
+		result.Tmt.Source = deep.MustCopy(update.Tmt.Source)
+	}
+
+	return result
 }
 
 // UpstreamCommitConfigFile returns the config file that supplied the component's
@@ -628,6 +674,13 @@ func ResolveComponentConfig(
 
 	if err := validateVendorSourceCount(merged.SourceFiles); err != nil {
 		return ComponentConfig{}, fmt.Errorf("invalid resolved sources for %#q:\n%w", comp.Name, err)
+	}
+
+	if (comp.Tests == nil || comp.Tests.Tmt == nil) && merged.Tests != nil && merged.Tests.Tmt != nil {
+		merged.Tests.Tmt = nil
+		if comp.Tests == nil && merged.Tests.Tests == nil {
+			merged.Tests = nil
+		}
 	}
 
 	merged.resolveLocalCustomScriptPaths()

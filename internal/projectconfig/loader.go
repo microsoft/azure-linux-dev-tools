@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -38,7 +40,12 @@ type loadOptions struct {
 
 	// withoutLockfile selects lock-file-free mode, where component definitions are
 	// merged with override semantics and validated only once fully assembled.
-	withoutLockfile bool
+	withoutLockfile    bool
+	locklessComponents map[string]bool
+}
+
+func (options loadOptions) componentWithoutLockfile(name string) bool {
+	return options.withoutLockfile || options.locklessComponents[name]
 }
 
 // Loads and resolves the project configuration files located at the given path. Referenced include files
@@ -48,14 +55,46 @@ func loadAndResolveProjectConfig(
 	fs opctx.FS, options loadOptions, configFilePaths ...string,
 ) (*ProjectConfig, error) {
 	defaultConfig := NewProjectConfig()
+	defaultConfig.LocklessComponents = options.locklessComponents
 	resolvedCfg := &defaultConfig
+
+	var testUpdates []componentTestsUpdate
 
 	for _, configFilePath := range configFilePaths {
 		// Load the project config file and all transitive includes.
-		err := loadAndMergeConfigWithIncludes(resolvedCfg, fs, configFilePath, options)
+		loadedCfgs, err := loadProjectConfigWithIncludes(fs, configFilePath, options, nil)
 		if err != nil {
 			return nil, err
 		}
+
+		for _, loadedCfg := range loadedCfgs {
+			config, fragments := splitTMTOptIns(loadedCfg)
+			for _, fragment := range fragments {
+				fragment.isOptIn = true
+				testUpdates = append(testUpdates, fragment)
+			}
+
+			for name, component := range config.Components {
+				if component.Tests != nil {
+					testUpdates = append(testUpdates, componentTestsUpdate{
+						name: name, tests: component.Tests,
+					})
+				}
+			}
+
+			if err := mergeConfigFile(resolvedCfg, config, options); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	specComponentNames, err := findSpecComponentNames(fs, resolvedCfg.ComponentGroups)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := replayComponentTests(resolvedCfg, testUpdates, specComponentNames); err != nil {
+		return nil, err
 	}
 
 	for componentName, component := range resolvedCfg.Components {
@@ -63,8 +102,7 @@ func loadAndResolveProjectConfig(
 		resolvedCfg.Components[componentName] = component
 	}
 
-	// Validate the resulting configuration.
-	err := resolvedCfg.validate(options.withoutLockfile)
+	err = resolvedCfg.validateWithSpecComponents(options.withoutLockfile, specComponentNames)
 	if err != nil {
 		if options.permissiveConfigParsing {
 			slog.Warn(
@@ -80,34 +118,111 @@ func loadAndResolveProjectConfig(
 	return resolvedCfg, nil
 }
 
-func loadAndMergeConfigWithIncludes(
-	configToUpdate *ProjectConfig, fs opctx.FS, filePath string,
-	options loadOptions,
+func replayComponentTests(
+	resolvedCfg *ProjectConfig, testUpdates []componentTestsUpdate, specComponentNames map[string]struct{},
 ) error {
-	// Load the project config file and all transitive includes.
-	loadedCfgs, err := loadProjectConfigWithIncludes(fs, filePath, options, nil)
-	if err != nil {
-		return err
+	resetTests := make(map[string]struct{})
+	for _, update := range testUpdates {
+		if _, reset := resetTests[update.name]; reset {
+			continue
+		}
+
+		component, ok := resolvedCfg.Components[update.name]
+		if ok {
+			component.Tests = nil
+			resolvedCfg.Components[update.name] = component
+		}
+
+		resetTests[update.name] = struct{}{}
 	}
 
-	// Go through all the loaded configs and merge them into the resolved config.
-	err = mergeConfigFiles(configToUpdate, loadedCfgs, options)
-	if err != nil {
-		return err
+	for _, update := range testUpdates {
+		component, ok := resolvedCfg.Components[update.name]
+		if !ok {
+			if update.isOptIn {
+				if _, discovered := specComponentNames[update.name]; !discovered {
+					return fmt.Errorf("%w: TMT opt-in for %q in %s", ErrUndefinedComponent, update.name, update.path)
+				}
+
+				component = ComponentConfig{Name: update.name}
+			} else {
+				continue
+			}
+		}
+
+		component.Tests = mergeComponentTests(component.Tests, update.tests)
+		resolvedCfg.Components[update.name] = component
 	}
 
 	return nil
 }
 
-func mergeConfigFiles(resolvedCfg *ProjectConfig, loadedCfgs []*ConfigFile, options loadOptions) error {
-	for _, loadedCfg := range loadedCfgs {
-		err := mergeConfigFile(resolvedCfg, loadedCfg, options)
-		if err != nil {
-			return err
+func findSpecComponentNames(fs opctx.FS, groups map[string]ComponentGroupConfig) (map[string]struct{}, error) {
+	names := make(map[string]struct{})
+
+	for _, group := range groups {
+		for _, pattern := range group.SpecPathPatterns {
+			matches, err := fileutils.Glob(fs, pattern, doublestar.WithFilesOnly())
+			if err != nil {
+				return nil, fmt.Errorf("failed to expand spec pattern %#q:\n%w", pattern, err)
+			}
+
+			for _, match := range matches {
+				excluded := false
+
+				for _, excludePattern := range group.ExcludedPathPatterns {
+					matchesExclude, err := doublestar.PathMatch(excludePattern, match)
+					if err != nil {
+						return nil, fmt.Errorf("failed to compare %#q against exclude pattern %#q:\n%w", match, excludePattern, err)
+					}
+
+					if matchesExclude {
+						excluded = true
+
+						break
+					}
+				}
+
+				if excluded {
+					continue
+				}
+
+				filename := path.Base(match)
+				names[strings.TrimSuffix(filename, filepath.Ext(filename))] = struct{}{}
+			}
 		}
 	}
 
-	return nil
+	return names, nil
+}
+
+type componentTestsUpdate struct {
+	name, path string
+	tests      *ComponentTestsConfig
+	isOptIn    bool
+}
+
+func splitTMTOptIns(cfg *ConfigFile) (*ConfigFile, []componentTestsUpdate) {
+	if !strings.HasSuffix(cfg.sourcePath, ".tests.toml") {
+		return cfg, nil
+	}
+
+	filtered := *cfg
+	filtered.Components = maps.Clone(cfg.Components)
+
+	var optIns []componentTestsUpdate
+
+	for name, component := range cfg.Components {
+		tests := component.Tests
+
+		component.Tests = nil
+		if tests != nil && tests.Tmt != nil && reflect.ValueOf(component).IsZero() {
+			optIns = append(optIns, componentTestsUpdate{name: name, path: cfg.sourcePath, tests: tests})
+			delete(filtered.Components, name)
+		}
+	}
+
+	return &filtered, optIns
 }
 
 func mergeConfigFile(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile, options loadOptions) error {
@@ -153,6 +268,8 @@ func mergeConfigFile(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile, options 
 	if err := mergeTests(resolvedCfg, loadedCfg); err != nil {
 		return err
 	}
+
+	mergeTmt(resolvedCfg, loadedCfg)
 
 	if err := mergeTestGroups(resolvedCfg, loadedCfg); err != nil {
 		return err
@@ -244,7 +361,23 @@ func mergeComponents(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile, options 
 		return mergeComponentsWithOverride(resolvedCfg, loadedCfg)
 	}
 
-	return mergeComponentsAdditively(resolvedCfg, loadedCfg)
+	locked, lockless := *loadedCfg, *loadedCfg
+	locked.Components = make(map[string]ComponentConfig)
+
+	lockless.Components = make(map[string]ComponentConfig)
+	for name, component := range loadedCfg.Components {
+		if options.componentWithoutLockfile(name) {
+			lockless.Components[name] = component
+		} else {
+			locked.Components[name] = component
+		}
+	}
+
+	if err := mergeComponentsAdditively(resolvedCfg, &locked); err != nil {
+		return err
+	}
+
+	return mergeComponentsWithOverride(resolvedCfg, &lockless)
 }
 
 // mergeComponentsAdditively merges component definitions from a loaded config file
@@ -392,6 +525,21 @@ func mergeTests(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile) error {
 	}
 
 	return nil
+}
+
+// mergeTmt appends the dist-git enabled components from a loaded config file; the
+// merged list is checked for duplicates and unknown components during validation.
+func mergeTmt(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile) {
+	if loadedCfg.Tmt == nil || loadedCfg.Tmt.DistGit == nil {
+		return
+	}
+
+	if resolvedCfg.Tmt == nil {
+		resolvedCfg.Tmt = &TmtDiscoveryConfig{DistGit: &TmtDistGitConfig{}}
+	}
+
+	distGit := resolvedCfg.Tmt.DistGit
+	distGit.EnabledComponents = append(distGit.EnabledComponents, loadedCfg.Tmt.DistGit.EnabledComponents...)
 }
 
 // mergeTestGroups merges named test groups from a loaded config file into the
@@ -548,16 +696,10 @@ func loadProjectConfigFile(
 	cfg.sourcePath = absFilePath
 	cfg.dir = filepath.Dir(absFilePath)
 
-	// Make sure that the read data is internally consistent. In lock-file-free
-	// mode, component definitions support override merging across files, so they
-	// are validated only after the complete project configuration is assembled.
+	// Lockless component definitions support override merging across files, so
+	// validate them only after the complete configuration is assembled.
 	// Syntax and unknown fields were already checked by the TOML decoder.
-	if options.withoutLockfile {
-		err = cfg.validateNonComponentFields()
-	} else {
-		err = cfg.Validate()
-	}
-
+	err = cfg.validateForLockModes(options)
 	if err != nil {
 		return nil, err
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
+	"github.com/mitchellh/hashstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -250,6 +251,83 @@ func TestComponentGroupConfigWithAbsolutePaths_DefaultComponentConfig(t *testing
 		assert.Equal(t, []string{"tests"}, absGroup.DefaultComponentConfig.Build.With)
 		assert.Equal(t, []string{"docs"}, absGroup.DefaultComponentConfig.Build.Without)
 	})
+}
+
+func TestResolveComponentConfigTMT(t *testing.T) {
+	withTMT := func(config projectconfig.ComponentTMTConfig) projectconfig.ComponentConfig {
+		return projectconfig.ComponentConfig{Tests: &projectconfig.ComponentTestsConfig{Tmt: &config}}
+	}
+	distro := withTMT(projectconfig.ComponentTMTConfig{Kind: projectconfig.TestKindFunctional, Plan: "/distro"})
+	project := withTMT(projectconfig.ComponentTMTConfig{Plan: "/project", RequiredCapabilities: []string{"network"}})
+	groups := map[string]projectconfig.ComponentGroupConfig{
+		"a": {DefaultComponentConfig: withTMT(projectconfig.ComponentTMTConfig{Plan: "/a"})},
+		"z": {DefaultComponentConfig: withTMT(projectconfig.ComponentTMTConfig{Plan: "/z"})},
+	}
+	resolve := func(component projectconfig.ComponentConfig) projectconfig.ComponentConfig {
+		result, err := projectconfig.ResolveComponentConfig(component, project, distro, groups, []string{"z", "a"})
+		require.NoError(t, err)
+
+		return result
+	}
+	require.Nil(t, resolve(projectconfig.ComponentConfig{}).Tests)
+	refs := &projectconfig.ComponentTestsConfig{Tests: []projectconfig.TestRef{{Name: "catalog"}}}
+	require.Equal(t, refs, resolve(projectconfig.ComponentConfig{Tests: refs}).Tests)
+
+	result := resolve(withTMT(projectconfig.ComponentTMTConfig{}))
+	require.Equal(t, &projectconfig.ComponentTMTConfig{
+		Kind: projectconfig.TestKindFunctional,
+		Plan: "/z", RequiredCapabilities: []string{"network"},
+	}, result.Tests.Tmt)
+	result.Tests.Tmt.RequiredCapabilities[0] = "changed"
+	require.Equal(t, []string{"network"}, project.Tests.Tmt.RequiredCapabilities)
+	require.Equal(t, "/project", project.Tests.Tmt.Plan)
+	require.Equal(t, "/component", resolve(withTMT(projectconfig.ComponentTMTConfig{Plan: "/component"})).Tests.Tmt.Plan)
+
+	hash := func(component projectconfig.ComponentConfig) uint64 {
+		options := &hashstructure.HashOptions{TagName: "fingerprint"}
+		value, err := hashstructure.Hash(component, hashstructure.FormatV2, options)
+		require.NoError(t, err)
+
+		return value
+	}
+	require.Equal(t, hash(resolve(projectconfig.ComponentConfig{})), hash(result))
+}
+
+func TestMergeComponentTMTFragments(t *testing.T) {
+	for name, merge := range map[string]func(*projectconfig.ComponentConfig, *projectconfig.ComponentConfig) error{
+		"updates":   (*projectconfig.ComponentConfig).MergeUpdatesFrom,
+		"overrides": (*projectconfig.ComponentConfig).MergeOverridesFrom,
+	} {
+		t.Run(name, func(t *testing.T) {
+			original := &projectconfig.ComponentTestsConfig{
+				Tests: []projectconfig.TestRef{{Name: "first"}},
+				Tmt: &projectconfig.ComponentTMTConfig{
+					Kind: projectconfig.TestKindFunctional, Plan: "/plan",
+					RequiredCapabilities: []string{"old"}, Source: &projectconfig.GitSourceConfig{Ref: "old"},
+				},
+			}
+			base := projectconfig.ComponentConfig{Tests: original}
+			update := projectconfig.ComponentConfig{Tests: &projectconfig.ComponentTestsConfig{
+				Tests: []projectconfig.TestRef{{Name: "second"}}, Tmt: &projectconfig.ComponentTMTConfig{
+					Kind: projectconfig.TestKindPerformance, RequiredCapabilities: []string{"new"},
+					Source: &projectconfig.GitSourceConfig{GitURL: "https://example.org/new.git"},
+				},
+			}}
+			require.NoError(t, merge(&base, &update))
+			require.Equal(t, []projectconfig.TestRef{{Name: "first"}, {Name: "second"}}, base.Tests.Tests)
+			require.Equal(t, update.Tests.Tmt.Source, base.Tests.Tmt.Source)
+			require.NotSame(t, update.Tests.Tmt.Source, base.Tests.Tmt.Source)
+			require.Equal(t, "/plan", base.Tests.Tmt.Plan)
+			require.Equal(t, projectconfig.TestKindPerformance, base.Tests.Tmt.Kind)
+			require.Equal(t, []string{"new"}, base.Tests.Tmt.RequiredCapabilities)
+			base.Tests.Tmt.RequiredCapabilities[0] = "changed"
+			require.Equal(t, []string{"new"}, update.Tests.Tmt.RequiredCapabilities)
+			require.Equal(t, []string{"old"}, original.Tmt.RequiredCapabilities)
+			update.Tests.Tmt.RequiredCapabilities = []string{}
+			require.NoError(t, merge(&base, &update))
+			require.Equal(t, []string{}, base.Tests.Tmt.RequiredCapabilities)
+		})
+	}
 }
 
 func TestMergeComponentUpdates(t *testing.T) {

@@ -48,24 +48,47 @@ func (s *legacySpec) SetTag(packageName string, tag string, value string) (err e
 // UpdateExistingTag looks for the first instance of the named tag in the given package; if it
 // finds such a tag instance, it replaces its value with the provided value. If no such tag
 // exists, it returns an error.
-func (s *legacySpec) UpdateExistingTag(packageName string, tag string, value string) (err error) {
+func (s *legacySpec) UpdateExistingTag(packageName string, tag string, value string) error {
 	slog.Debug("Updating tag in spec", "package", packageName, "tag", tag, "newValue", value)
 
+	return s.UpdateExistingTagFunc(packageName, tag, func(string) (string, error) { return value, nil })
+}
+
+// UpdateExistingTagFunc replaces the value of every instance of the named tag in the given
+// package with the value returned by update for that instance's current value. If no such
+// tag exists, it returns an error.
+func (s *legacySpec) UpdateExistingTagFunc(
+	packageName string, tag string, update func(current string) (string, error),
+) (err error) {
 	tagToCompareAgainst := strings.ToLower(tag)
 
-	var updated bool
+	var (
+		updated   bool
+		updateErr error
+	)
 
 	err = s.VisitTagsPackage(packageName, func(tagLine *TagLine, ctx *Context) error {
 		if strings.ToLower(tagLine.Tag) != tagToCompareAgainst {
 			return nil
 		}
 
-		ctx.ReplaceLine(fmt.Sprintf("%s: %s", tag, value))
+		var value string
+
+		value, updateErr = update(tagLine.Value)
+		if updateErr != nil {
+			return updateErr
+		}
+
+		ctx.ReplaceLine(updatedTagLine(ctx.Target.Line.Text, tag, value, s.preserveReleaseFormatting))
 
 		updated = true
 
 		return nil
 	})
+
+	if updateErr != nil {
+		return updateErr
+	}
 
 	if !updated {
 		return fmt.Errorf("tag %#q not found in spec:\n%w", tag, ErrNoSuchTag)
@@ -273,6 +296,10 @@ func isConditionalBranchDirective(rawLine string) bool {
 func (s *legacySpec) InsertTag(packageName string, tag string, value string) error {
 	slog.Debug("Inserting tag to spec", "package", packageName, "tag", tag, "value", value)
 
+	return s.insertTagAfterFamily(packageName, tag, value, true)
+}
+
+func (s *legacySpec) insertTagAfterFamily(packageName, tag, value string, fallbackToAnyTag bool) error {
 	family := tagFamily(tag)
 	newLine := fmt.Sprintf("%s: %s", tag, value)
 
@@ -288,7 +315,7 @@ func (s *legacySpec) InsertTag(packageName string, tag string, value string) err
 
 	// Determine insertion point: prefer same-family, then any tag, then fall back to AddTag.
 	insertAfterLine := result.lastFamilyTagLineNum
-	if insertAfterLine < 0 {
+	if insertAfterLine < 0 && fallbackToAnyTag {
 		insertAfterLine = result.lastAnyTagLineNum
 	}
 
@@ -671,7 +698,7 @@ func (s *legacySpec) AddPatchEntry(packageName, filename string) error {
 		return fmt.Errorf("failed to scan for existing patch tags:\n%w", err)
 	}
 
-	return s.AddTag(packageName, fmt.Sprintf("Patch%d", highest+1), filename)
+	return s.insertTagAfterFamily(packageName, fmt.Sprintf("Patch%d", highest+1), filename, false)
 }
 
 // RemovePatchEntry removes all references to patches matching the given pattern from the spec.
@@ -1164,6 +1191,28 @@ func (s *legacySpec) GetTag(packageName, tag string) (string, error) {
 	}
 
 	return value, nil
+}
+
+// GetTags returns the values of all matching tags in a package, in spec order.
+func (s *legacySpec) GetTags(packageName, tag string) ([]string, error) {
+	var values []string
+
+	err := s.VisitTagsPackage(packageName, func(tagLine *TagLine, _ *Context) error {
+		if strings.EqualFold(tagLine.Tag, tag) {
+			values = append(values, tagLine.Value)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if len(values) == 0 {
+		return nil, fmt.Errorf("tag %#q not found in package %#q:\n%w", tag, packageName, ErrNoSuchTag)
+	}
+
+	return values, nil
 }
 
 // GetLastTag returns the last matching tag in a package.

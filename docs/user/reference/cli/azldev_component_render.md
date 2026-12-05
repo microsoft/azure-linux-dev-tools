@@ -20,15 +20,65 @@ Render normally skips lookaside archives, retaining specs and git-tracked sideca
 Go vendor sources are rendered from their configured digests without generating
 the archive. Multiple components can be rendered at once.
 
-When rendering all components (-a), the --clean-stale flag prunes orphan
-rendered-spec directories (per-component dirs that no longer correspond to
-any component in the project config). Per-component dirs that ARE in config
-are overwritten in place by the render itself; this means each render's
-result table accurately reflects which components actually changed on disk.
-Top-level non-component siblings (e.g. a hand-placed README.md) are
-preserved. When using a custom output directory (--output-dir), --force is
-required alongside --clean-stale as a safety measure. This flag is only
-valid with -a.
+Render mode is selected per component by lockless-components.txt beside the
+top-level azldev.toml. Each nonempty line names one component to render without
+its lock file, using configured upstream commits and their TOML history instead.
+All other components use lock files. A missing or empty file means all components
+use lock files.
+
+For lockless upstream components, write macros, apply overlays, and update sources,
+then amend overlay edits into the upstream HEAD (keeping its committer and date) and
+prepare the changelog, then Release, from the post-overlay spec.
+Compare output; --no-change-rebuild permits unchanged upstream renders and records
+a timestamp only for autorelease components (upstream or local).
+Upstream non-autorelease specs use
+rpmdev-bumpspec --legacy-datestamp -c with the changelog text from
+--commit-message, followed by one '- ' line per upstream change.
+Without --commit-message, the text is detected from project commits since the
+component's last render commit: the subjects (oldest first) of commits that
+changed the component's 'comp changed' comparison inputs, stopping at a commit
+whose inputs match the last render. A first render uses 'Initial import from
+upstream.'. Changed output with no commit that changed the component, or
+uncommitted changes to the component's inputs, fail the render unless
+--commit-message is given. An unchanged render allowed by --no-change-rebuild
+uses 'No-change rebuild.'.
+When an upstream autorelease render creates or changes the 'changelog' file,
+prepend an entry for the current release using the same message rules.
+Unchanged changelog files are preserved so rpmautospec can generate later entries.
+Autorelease skips bumpspec. Rendering never prompts for a message.
+Before replacing existing lockless output, compare NEVRs using host rpmspec.
+Autorelease requires an equal or higher NEVR; non-autorelease requires a higher NEVR.
+For lockless components, all output comparisons use files committed at HEAD.
+Staged, unstaged, and untracked output never affects drift or release validation.
+Locked components compare against existing working-tree output instead.
+Rendered output is never committed. Uncommitted and untracked project files are
+used as-is; the previous render (spec, changelog, Version, and upstream commit)
+is still read from committed files only. Output must be inside the project
+repository; install rpmdev-bumpspec.
+--check-only stops before bumping or replacing output.
+Lockless rendering never uses mock. Temporary NEVR validation may run host
+rpmautospec process-distgit against extracted history, without changing rendered output.
+The spec retains its RPM macros, including %autorelease and %autochangelog.
+All prepared files except .git are retained, without filtering or spectool. Host
+rpmautospec generate-changelog/calculate-release are used only when needed for
+release history or provenance. Provenance is captured before carryover/bumping and inlined with %define.
+Lockless output adds no macros file, load directive, or Source9999. Locked components keep their existing behavior.
+
+Local lockless components copy local files except the TOML defining the spec path.
+Their Release and changelog are never automatically modified, even with --rpmdev-bumpspec.
+Unchanged local non-autorelease components must manually update Release and changelog.
+Local autorelease components can use --no-change-rebuild to record a timestamp.
+Output must be inside the project repository.
+
+When rendering all components (-a), --clean-stale prunes orphan locked
+rendered-spec directories (directories with no configured component).
+Lockless directories are never reported as stale or removed by this flag,
+including in --check-only mode. Lockless-only selections ignore --clean-stale.
+Configured components are overwritten by the render itself; the result table
+compares working output for locked components and HEAD for lockless components.
+Top-level non-component siblings (e.g. a hand-placed README.md) are preserved.
+For locked renders, --clean-stale requires -a and, with a custom --output-dir,
+--force as a safety measure.
 
 ```
 azldev component render [flags]
@@ -45,22 +95,21 @@ azldev component render [flags]
 
   # Render to a custom directory, allowing removal of existing rendered component directories
   azldev component render -a -o rendered/ --force
-
-  # Render all and remove stale directories
-  azldev component render -a --clean-stale
 ```
 
 ### Options
 
 ```
   -a, --all-components[=true|false]         Include all components
-      --check-only[=true|false]             render to a staging area and compare against the existing on-disk output without modifying the output directory. Exits 0 when nothing would change and 1 when any component would drift. With -a + --clean-stale, also fails on orphan rendered-spec directories. Intended for CI gates.
-      --clean-stale[=true|false]            prune rendered-spec directories that no longer correspond to a configured component (only with -a; requires -f with -o). Top-level non-component siblings are preserved.
+      --check-only[=true|false]             render to a staging area and compare against existing output (committed at HEAD for lockless components) without modifying the output directory. Exits 0 when nothing would change and 1 when any component would drift. With -a + --clean-stale, also fails on orphan locked rendered-spec directories. Intended for CI gates.
+      --clean-stale[=true|false]            prune locked rendered-spec directories that no longer correspond to a configured component (only with -a; requires -f with -o). Top-level non-component siblings are preserved. Ignored for lockless components.
+      --commit-message string               changelog text for lockless release entries, instead of text detected from project commits; upstream changes are still appended
   -p, --component stringArray               Component name pattern
   -g, --component-group stringArray         Component group name
       --fail-on-error[=true|false]          exit with error if any component fails to render (useful for CI)
   -f, --force[=true|false]                  allow overwriting existing rendered component directories
   -h, --help[=true|false]                   help for render
+      --no-change-rebuild[=true|false]      allow unchanged upstream renders and local autorelease renders; record a timestamp only for autorelease
   -o, --output-dir string                   output directory for rendered specs (overrides rendered-specs-dir from config)
       --rpmdev-bumpspec[=true|false]        Use rpmdev-bumpspec instead of the legacy static release calculation
       --skip-lock-validation[=true|false]   skip lock file consistency checks
@@ -81,10 +130,9 @@ azldev component render [flags]
       --permissive-config[=true|false]   do not fail on unknown fields in TOML config files
   -C, --project string                   path to Azure Linux project
   -q, --quiet[=true|false]               only enable minimal output
-      --spec-editor editor               Select the RPM spec editor (legacy or experimental) (default legacy)
+      --spec-editor editor               Select the RPM spec editor ('structural' or deprecated 'legacy') (default structural)
       --unique-mockroot[=true|false]     use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently
   -v, --verbose[=true|false]             enable verbose output
-      --without-lockfile[=true|false]    preview: track resolved upstream commits in generated config instead of lock files
 ```
 
 ### SEE ALSO

@@ -4,10 +4,13 @@
 package tmt
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -98,8 +101,65 @@ func TestSelectTMTTests(t *testing.T) {
 		{Name: "tmt-two", Definition: projectconfig.TestDefinition{Type: "tmt"}},
 	}
 
-	assert.Equal(t, []projectconfig.ResolvedTest{tests[0], tests[2]}, selectTMTTests(tests, nil))
-	assert.Equal(t, []projectconfig.ResolvedTest{tests[2]}, selectTMTTests(tests, []string{"tmt-two"}))
+	assert.Equal(t, []projectconfig.ResolvedTest{tests[0], tests[2]}, selectTMTTests(tests, nil, ""))
+	assert.Equal(t, []projectconfig.ResolvedTest{tests[2]},
+		selectTMTTests(tests, []string{"tmt-two"}, ""))
+}
+
+func TestSelectTMTTestsBySource(t *testing.T) {
+	tests := []projectconfig.ResolvedTest{
+		{Name: "local", Definition: projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{}}},
+		{
+			Name:       "remote",
+			Definition: projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{"source": map[string]any{}}},
+		},
+	}
+
+	assert.Equal(t, []projectconfig.ResolvedTest{tests[0]}, selectTMTTests(tests, nil, TestSourceDistGit))
+	assert.Equal(t, []projectconfig.ResolvedTest{tests[1]}, selectTMTTests(tests, nil, TestSourceExternal))
+}
+
+func TestInferComponentTestSource(t *testing.T) {
+	distGit := projectconfig.ResolvedTest{Name: "local", Definition: projectconfig.TestDefinition{Type: "tmt"}}
+	external := projectconfig.ResolvedTest{
+		Name:       "remote",
+		Definition: projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{"source": map[string]any{}}},
+	}
+	mixed := []projectconfig.ResolvedTest{distGit, external}
+
+	tests := []struct {
+		name      string
+		all       []projectconfig.ResolvedTest
+		selected  []projectconfig.ResolvedTest
+		sourceDir string
+		want      TestSource
+		warn      bool
+	}{
+		{name: "dist-git only", all: []projectconfig.ResolvedTest{distGit}, want: TestSourceDistGit},
+		{name: "external only", all: []projectconfig.ResolvedTest{external}, want: TestSourceExternal},
+		{
+			name: "selected external", all: mixed,
+			selected: []projectconfig.ResolvedTest{external}, want: TestSourceExternal, warn: true,
+		},
+		{name: "mixed with source dir", all: mixed, sourceDir: "/source", want: TestSourceDistGit, warn: true},
+		{name: "mixed without source dir", all: mixed, want: TestSourceExternal, warn: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			got := inferComponentTestSource("bash", test.all, test.selected, test.sourceDir)
+
+			assert.Equal(t, test.want, got)
+			assert.Equal(t, test.warn,
+				strings.Contains(output.String(), "both dist-git and external"))
+		})
+	}
 }
 
 func TestValidateTMTTestName(t *testing.T) {
@@ -392,6 +452,37 @@ func TestRunOneTMTTestFromSourceDirWithNoCatalogEntryAutoDiscoversPlan(t *testin
 
 const testTMTComponentName = "hostname"
 
+func TestUnmappedLocalSourceRunsExplicitPlan(t *testing.T) {
+	testEnv := newTMTTestEnv(t, nil)
+	sourceDir := "/project/manual-tests"
+	require.NoError(t, fileutils.WriteFile(
+		testEnv.TestFS, filepath.Join(sourceDir, ".fmf", "version"), []byte("1\n"), fileperms.PrivateFile,
+	))
+	resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, sourceDir, "/plans/smoke", "")
+	require.NoError(t, err)
+	require.Len(t, resolved, 1)
+	require.NoError(t, preflightTMTTests(resolved, sourceDir, tmtProvisionLocal))
+	require.NoError(t, runOneTMTTest(testEnv.Env, resolved[0], tmtRunSettings{
+		WorkDir: "/project/work", TMTProgramPath: tmtProgram, Provision: tmtProvisionLocal, SourceDir: sourceDir,
+	}))
+
+	var tmtArgs []string
+
+	for _, args := range testEnv.CommandsExecuted {
+		require.NotEmpty(t, args)
+		require.NotEqual(t, "git", filepath.Base(args[0]))
+
+		if filepath.Base(args[0]) == tmtProgram {
+			tmtArgs = args[1:]
+		}
+	}
+
+	planIndex := slices.Index(tmtArgs, "plan")
+	require.GreaterOrEqual(t, planIndex, 0)
+	require.GreaterOrEqual(t, len(tmtArgs), planIndex+3)
+	assert.Equal(t, []string{"--name", "^/plans/smoke$"}, tmtArgs[planIndex+1:planIndex+3])
+}
+
 // newTMTTestEnv builds a test env with a single local-spec component (so
 // component resolution doesn't require a lock file). If tests is non-nil, the
 // component is given a '[component.tests]' reference to it; otherwise the
@@ -484,19 +575,23 @@ func TestEffectiveSourceDir(t *testing.T) {
 func TestResolveComponentTMTTestsSynthesizesAdHocTestWithNoCatalogEntry(t *testing.T) {
 	testEnv := newTMTTestEnv(t, nil)
 
-	resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "/project/source", "")
+	for _, plan := range []string{"", "/plans/smoke"} {
+		t.Run(plan, func(t *testing.T) {
+			resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "/project/source", plan, "")
 
-	require.NoError(t, err)
-	require.Len(t, resolved, 1)
-	assert.Equal(t, testTMTComponentName, resolved[0].Name)
-	assert.Equal(t, "tmt", resolved[0].Definition.Type)
-	assert.Empty(t, resolved[0].Definition.Tmt["plan"])
+			require.NoError(t, err)
+			require.Len(t, resolved, 1)
+			assert.Equal(t, testTMTComponentName, resolved[0].Name)
+			assert.Equal(t, "tmt", resolved[0].Definition.Type)
+			assert.Equal(t, plan, resolved[0].Definition.Tmt["plan"])
+		})
+	}
 }
 
 func TestResolveComponentTMTTestsRejectsNoCatalogEntryWithoutSourceDir(t *testing.T) {
 	testEnv := newTMTTestEnv(t, nil)
 
-	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "" /*sourceDir*/, "")
+	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "" /*sourceDir*/, "", "")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no TMT tests in the catalog")
@@ -514,7 +609,7 @@ func TestResolveComponentTMTTestsDoesNotSynthesizeWhenSelectorMatchesNoCatalogTe
 
 	// A typo'd --test selector must be reported as an error, not silently
 	// synthesize a new ad-hoc test and run every discovered plan.
-	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, []string{"typo"}, "/project/source", "")
+	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, []string{"typo"}, "/project/source", "", "")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no selected TMT tests")
@@ -526,10 +621,55 @@ func TestResolveComponentTMTTestsDoesNotSynthesizeWhenSelectorMatchesWithNoCatal
 
 	// An unmatched --test selector must still error, even when the component
 	// has zero catalog tmt tests to begin with (not just a non-matching one).
-	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, []string{"typo"}, "/project/source", "")
+	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, []string{"typo"}, "/project/source", "", "")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no selected TMT tests")
+}
+
+func TestResolveComponentTMTTestsDoesNotSynthesizeWhenExplicitSourceHasNoMatch(t *testing.T) {
+	testEnv := newTMTTestEnv(t, &projectconfig.ComponentTestsConfig{
+		Tests: []projectconfig.TestRef{{Name: "remote"}},
+	})
+	testEnv.Config.Tests["remote"] = projectconfig.TestDefinition{
+		Type: "tmt",
+		Tmt:  map[string]any{"plan": "/plans/local"},
+	}
+
+	_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "/project/source", "", TestSourceExternal)
+
+	require.ErrorContains(t, err, "no selected TMT tests")
+}
+
+func TestResolveComponentTMTTestsRejectsMultipleMappings(t *testing.T) {
+	testEnv := newTMTTestEnv(t, &projectconfig.ComponentTestsConfig{
+		Tests: []projectconfig.TestRef{{Name: "local"}, {Name: "remote"}},
+	})
+	testEnv.Config.Tests["local"] = projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{}}
+	testEnv.Config.Tests["remote"] = projectconfig.TestDefinition{
+		Type: "tmt",
+		Tmt: map[string]any{"source": map[string]any{
+			"git-url": "https://example.test/tests.git",
+			"ref":     "0123456789012345678901234567890123456789",
+		}},
+	}
+
+	for _, source := range []TestSource{"", TestSourceExternal, TestSourceDistGit} {
+		t.Run(string(source), func(t *testing.T) {
+			_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName,
+				[]string{"local", "remote"}, "", "", source)
+
+			require.ErrorContains(t, err, "at most one TMT mapping")
+		})
+	}
+
+	for _, source := range []TestSource{TestSourceExternal, TestSourceDistGit} {
+		t.Run("category-only-"+string(source), func(t *testing.T) {
+			_, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, nil, "", "", source)
+
+			require.ErrorContains(t, err, "at most one TMT mapping")
+		})
+	}
 }
 
 func TestResolveComponentTMTTestsReturnsMatchedCatalogTest(t *testing.T) {
@@ -541,12 +681,86 @@ func TestResolveComponentTMTTestsReturnsMatchedCatalogTest(t *testing.T) {
 		Tmt:  map[string]any{"plan": "/plans/ci"},
 	}
 
-	resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, []string{"ci"}, "", "")
+	resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName, []string{"ci"}, "", "", "")
 
 	require.NoError(t, err)
 	require.Len(t, resolved, 1)
 	assert.Equal(t, "ci", resolved[0].Name)
 	assert.Equal(t, "/plans/ci", resolved[0].Definition.Tmt["plan"])
+}
+
+func TestInlineComponentTMTSelection(t *testing.T) {
+	const plan = "/plans/smoke.v2"
+
+	external := &projectconfig.GitSourceConfig{
+		GitURL: "https://example.test/tests.git",
+		Ref:    "0123456789012345678901234567890123456789",
+	}
+	for _, testCase := range []struct {
+		name      string
+		config    projectconfig.ComponentTMTConfig
+		sourceDir string
+	}{
+		{"dist-git configured plan", projectconfig.ComponentTMTConfig{Plan: plan}, testRenderedSpecDir},
+		{"dist-git all plans", projectconfig.ComponentTMTConfig{}, testRenderedSpecDir},
+		{"external configured plan", projectconfig.ComponentTMTConfig{Source: external, Plan: plan}, ""},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			testEnv := newTMTTestEnv(t, &projectconfig.ComponentTestsConfig{Tmt: &testCase.config})
+			resolved, err := resolveComponentTMTTests(testEnv.Env, testTMTComponentName,
+				[]string{testTMTComponentName}, testCase.sourceDir, "", "")
+			require.NoError(t, err)
+			require.Len(t, resolved, 1)
+			require.Equal(t, testTMTComponentName, resolved[0].Name)
+			require.NoError(t, preflightTMTTests(resolved, testCase.sourceDir, tmtProvisionLocal))
+
+			settings := tmtRunSettings{
+				WorkDir: "/project/work", TMTProgramPath: tmtProgram,
+				Provision: tmtProvisionLocal, SourceDir: testCase.sourceDir,
+			}
+			runDir := testCase.sourceDir
+
+			var wantGit [][]string
+
+			if testCase.sourceDir != "" {
+				require.ErrorContains(t, preflightTMTTests(resolved, "", tmtProvisionLocal), "--source-dir")
+				require.NoError(t, fileutils.WriteFile(testEnv.TestFS, filepath.Join(runDir, ".fmf", "version"),
+					[]byte("1\n"), fileperms.PrivateFile))
+			} else {
+				runDir = filepath.Join(settings.WorkDir, testTMTComponentName, "repo")
+				wantGit = [][]string{{"clone", "--no-checkout", external.GitURL, runDir}, {"checkout", "--detach", external.Ref}}
+			}
+
+			var (
+				gitArgs   [][]string
+				planSteps [][]string
+			)
+
+			testEnv.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
+				switch filepath.Base(cmd.Args[0]) {
+				case "git":
+					gitArgs = append(gitArgs, cmd.Args[1:])
+				case tmtProgram:
+					assert.Equal(t, runDir, cmd.Dir)
+					start, end := slices.Index(cmd.Args, "plan"), slices.Index(cmd.Args, "provision")
+					require.NotEqual(t, -1, start)
+					require.Greater(t, end, start)
+					planSteps = append(planSteps, cmd.Args[start:end])
+				}
+
+				return nil
+			}
+			require.NoError(t, runOneTMTTest(testEnv.Env, resolved[0], settings))
+			assert.Equal(t, wantGit, gitArgs)
+
+			wantPlan := []string{"plan"}
+			if testCase.config.Plan != "" {
+				wantPlan = append(wantPlan, "--name", `^/plans/smoke\.v2$`)
+			}
+
+			assert.Equal(t, [][]string{wantPlan}, planSteps)
+		})
+	}
 }
 
 func TestPreflightTMTTests(t *testing.T) {
@@ -562,6 +776,20 @@ func TestPreflightTMTTests(t *testing.T) {
 		}}
 
 		require.NoError(t, preflightTMTTests(resolved, "" /*sourceDir*/, tmtProvisionLocal))
+	})
+
+	t.Run("allows an external catalog test with --source-dir override", func(t *testing.T) {
+		resolved := []projectconfig.ResolvedTest{{
+			Name: "external",
+			Definition: projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{
+				"source": map[string]any{
+					"git-url": "https://example.test/tests.git",
+					"ref":     "0123456789012345678901234567890123456789",
+				},
+			}},
+		}}
+
+		require.NoError(t, preflightTMTTests(resolved, "/project/dist-git", tmtProvisionLocal))
 	})
 
 	t.Run("rejects a missing tmt.source when --source-dir is not set", func(t *testing.T) {
@@ -678,7 +906,7 @@ func TestComponentTMTArgsPreservesNativePlanSteps(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"run", "--all", "--keep", "--workdir-root", "/work/tmt",
-		"plan", "--name", "/plans/smoke",
+		"plan", "--name", "^/plans/smoke$",
 		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2",
 		"--hardware", "memory >= 4 GB", "--hardware", "boot.method = uefi",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
@@ -703,7 +931,7 @@ func TestComponentTMTArgsVirtualProvisioner(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"run", "--all", "--keep", "--workdir-root", "/work/tmt",
-		"plan", "--name", "/plans/smoke",
+		"plan", "--name", "^/plans/smoke$",
 		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2",
 		"--hardware", "boot.method = uefi",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
@@ -726,7 +954,7 @@ func TestComponentTMTArgsLocalProvisioner(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"run", "--all", "--keep", "--workdir-root", "/work/tmt",
-		"plan", "--name", "/plans/smoke",
+		"plan", "--name", "^/plans/smoke$",
 		"provision", "--how", "local", "--become",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
@@ -752,6 +980,84 @@ func TestComponentTMTArgsOmitsNameWhenPlanIsEmpty(t *testing.T) {
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
 	}, args)
+}
+
+func TestExactPlanNamePattern(t *testing.T) {
+	for _, testCase := range []struct {
+		plan    string
+		pattern string
+		matches []string
+		rejects []string
+	}{
+		{
+			// A plan whose name is a prefix of a sibling plan, as in Fedora's
+			// selinux-policy dist-git ('/plans/tests' and '/plans/tests-10m').
+			plan:    "/plans/tests",
+			pattern: "^/plans/tests$",
+			matches: []string{"/plans/tests"},
+			rejects: []string{"/plans/tests-10m", "/plans/tests/extra", "/old/plans/tests"},
+		},
+		{
+			plan:    "/plans/c++.v1",
+			pattern: `^/plans/c\+\+\.v1$`,
+			matches: []string{"/plans/c++.v1"},
+			rejects: []string{"/plans/cv1", "/plans/c++xv1"},
+		},
+	} {
+		t.Run(testCase.plan, func(t *testing.T) {
+			pattern := exactPlanNamePattern(testCase.plan)
+			assert.Equal(t, testCase.pattern, pattern)
+
+			compiled := regexp.MustCompile(pattern)
+
+			for _, name := range testCase.matches {
+				assert.True(t, compiled.MatchString(name), "pattern %q must match %q", pattern, name)
+			}
+
+			for _, name := range testCase.rejects {
+				assert.False(t, compiled.MatchString(name), "pattern %q must not match %q", pattern, name)
+			}
+		})
+	}
+}
+
+func TestComponentTMTArgsAnchorsPlanName(t *testing.T) {
+	args := componentTMTArgs(
+		tmtConfig{Plan: "/plans/tests"},
+		"/work/tmt",
+		tmtProvisionLocal,
+		"",
+		nil,
+		[]string{"/rpms/component.rpm"},
+	)
+
+	nameIndex := slices.Index(args, "--name")
+	require.GreaterOrEqual(t, nameIndex, 0)
+	require.Less(t, nameIndex+1, len(args))
+	assert.Equal(t, "^/plans/tests$", args[nameIndex+1])
+	assert.NotContains(t, args, "/plans/tests")
+}
+
+func TestExportedPlanHardwareRequestsOnlyTheNamedPlan(t *testing.T) {
+	testEnv := testutils.NewTestEnv(t)
+
+	var exportArgs []string
+
+	testEnv.CmdFactory.RunAndGetOutputHandler = func(command *exec.Cmd) (string, error) {
+		exportArgs = command.Args[1:]
+
+		// Even when tmt returns a sibling plan, only the exact name is used.
+		return `[
+			{"name": "/plans/tests-10m", "provision": [{"hardware": {"memory": ">= 8 GB"}}]},
+			{"name": "/plans/tests", "provision": [{"hardware": {"memory": ">= 4 GB"}}]}
+		]`, nil
+	}
+
+	hardware, err := exportedPlanHardware(testEnv.Env, "/work/repo", "/work/tmt/venv/bin/tmt", "/plans/tests")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"plan", "export", "^/plans/tests$", "--how", "json"}, exportArgs)
+	assert.Equal(t, map[string]any{"memory": ">= 4 GB"}, hardware)
 }
 
 func TestOverrideTMTPlanCopiesRatherThanMutatesSharedMap(t *testing.T) {

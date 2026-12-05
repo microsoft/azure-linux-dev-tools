@@ -14,6 +14,10 @@ For local components, this computes a content hash of the spec directory.
 Subsequent commands (render, build) use the locked state for deterministic,
 reproducible results.
 
+Components listed in lockless-components.txt beside the top-level azldev.toml
+are skipped, including with --bump. Use refresh-upstream-commit for them.
+Their existing lock files are left untouched.
+
 If a component fails to resolve, successful components are still written
 before the command returns an error. Failed components are left unchanged,
 and orphan pruning is skipped for that run.
@@ -82,10 +86,9 @@ azldev component update [flags]
       --permissive-config[=true|false]   do not fail on unknown fields in TOML config files
   -C, --project string                   path to Azure Linux project
   -q, --quiet[=true|false]               only enable minimal output
-      --spec-editor editor               Select the RPM spec editor (legacy or experimental) (default legacy)
+      --spec-editor editor               Select the RPM spec editor ('structural' or deprecated 'legacy') (default structural)
       --unique-mockroot[=true|false]     use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently
   -v, --verbose[=true|false]             enable verbose output
-      --without-lockfile[=true|false]    preview: track resolved upstream commits in generated config instead of lock files
 ```
 
 ### SEE ALSO

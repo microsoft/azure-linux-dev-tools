@@ -10,7 +10,9 @@ Overlays are defined within a component's configuration in your TOML config file
 
 ### Spec Overlays
 
-These overlays modify `.spec` files using the component command's `--spec-editor` option. The default `legacy` editor is line-oriented; `--spec-editor experimental` selects the structural editor, which preserves conditional and section structure.
+These overlays modify `.spec` files using the component command's `--spec-editor` option. The default `structural` editor preserves conditional and section structure; `--spec-editor legacy` selects the line-oriented legacy editor.
+
+The `legacy` editor is deprecated and will be removed in a future release. Explicit use emits a warning; migrate existing invocations to `structural` or omit `--spec-editor`.
 
 #### Known Limitations
 
@@ -481,6 +483,11 @@ replacement = "newname.conf"
 The `patch-add` overlay copies a patch file into the component's sources and registers it
 in the spec. If the spec has a `%patchlist` section, the filename is appended there; otherwise,
 a `PatchN` tag is added with the next available number.
+
+When the structural editor adds a `PatchN` tag, an info-level log reports the patch
+filename and assigned number. No number is reported for `%patchlist` entries or
+the legacy editor. This does not add a `%patch` application line; specs that apply
+patches explicitly still need that line in `%prep`.
 
 ```toml
 [[components.mypackage.overlays]]

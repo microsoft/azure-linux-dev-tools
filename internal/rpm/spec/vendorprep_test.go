@@ -15,7 +15,7 @@ import (
 func vendorSpec() string {
 	return strings.Join([]string{
 		"Name: app", "Version: 1", "Release: 1", "License: MIT",
-		"Source0: app.tar.gz", "Source5: app-%{version}-vendor.tar.bz2", "Source8: go-vendor-tools.toml",
+		"Source0: app.tar.gz", "Source5: app-1-vendor.tar.bz2", "Source8: go-vendor-tools.toml",
 		"%description", "App", "%prep", "%autosetup -p1",
 		"tar -xf %{S:5}", "sed -i s/old/new/ go.mod",
 		"%build", "make build", "%install", "%go_vendor_license_install -c %{S:8}",
@@ -32,7 +32,6 @@ func TestPrepareVendorSource(t *testing.T) {
 	assert.NotContains(t, string(plan.Spec), "tar -xf %{S:5}")
 	assert.Contains(t, string(plan.Spec), "Source0: app.tar.gz")
 	assert.Contains(t, string(plan.Spec), "sed -i s/old/new/ go.mod")
-	assert.Contains(t, string(plan.Spec), "%{shescape:app-%{version}-vendor.tar.bz2}")
 }
 
 func TestPrepareVendorSourceRejectsAmbiguity(t *testing.T) {
@@ -45,15 +44,15 @@ func TestPrepareVendorSourceRejectsAmbiguity(t *testing.T) {
 		"opaque prep macro": strings.ReplaceAll(vendorSpec(), "%autosetup -p1", "%unpack_secondary"),
 		"braced prep macro": strings.ReplaceAll(vendorSpec(), "%autosetup -p1", "%{unpack_secondary}"),
 		"missing source":    strings.ReplaceAll(vendorSpec(), "%{S:5}", "%{S:6}"),
-		"conditional source": strings.ReplaceAll(vendorSpec(), "Source5: app-%{version}-vendor.tar.bz2",
-			"%if 1\nSource5: app-%{version}-vendor.tar.bz2\n%endif"),
+		"conditional source": strings.ReplaceAll(vendorSpec(), "Source5: app-1-vendor.tar.bz2",
+			"%if 1\nSource5: app-1-vendor.tar.bz2\n%endif"),
 		"duplicate source": strings.ReplaceAll(vendorSpec(), "Source5:", "Source0:"),
 		"config macro":     strings.ReplaceAll(vendorSpec(), "go-vendor-tools.toml", "%{name}.toml"),
 		"conflicting config": strings.ReplaceAll(vendorSpec(), "%files",
 			"%go_vendor_license_check -c %{S:1}\n%files"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := spec.PrepareVendorSource([]byte(input), "vendor.tar.bz2")
+			_, err := spec.PrepareVendorSource([]byte(input), "app-1-vendor.tar.bz2")
 			require.Error(t, err)
 		})
 	}
@@ -63,7 +62,11 @@ func TestPrepareVendorSourceRejectsAmbiguity(t *testing.T) {
 		require.Error(t, err)
 	}
 
-	plan, err := spec.PrepareVendorSource([]byte(vendorSpec()), "different.tar.bz2")
-	require.NoError(t, err)
-	assert.Contains(t, string(plan.Spec), "test %{shescape:app-%{version}-vendor.tar.bz2} = %{shescape:different.tar.bz2}")
+	_, err := spec.PrepareVendorSource([]byte(vendorSpec()), "different.tar.bz2")
+	require.ErrorContains(t, err, "does not match")
+
+	input := strings.ReplaceAll(vendorSpec(), "Source5: app-1-vendor.tar.bz2",
+		"Source5: app-%{version}-%{release}-vendor.tar.bz2")
+	_, err = spec.PrepareVendorSource([]byte(input), "app-1-1-vendor.tar.bz2")
+	require.ErrorContains(t, err, "vendor Source5 must use a literal filename")
 }

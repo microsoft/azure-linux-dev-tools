@@ -75,10 +75,6 @@ func PrepareVendorSource(data []byte, filename string) (*VendorPrep, error) {
 		}
 	}
 
-	if number != "" {
-		prep.AppendLines([]string{"test %{shescape:" + sources[number] + "} = %{shescape:" + filename + "}"})
-	}
-
 	prep.AppendLines([]string{`pwd -P > "%{_topdir}/azldev-vendor-root"`})
 
 	return &VendorPrep{
@@ -169,7 +165,12 @@ func selectVendorSource(
 	}
 
 	number := candidates[0]
-	if !strings.Contains(sources[number], "%") && sources[number] != filename {
+	if strings.Contains(sources[number], "%") {
+		return "", fmt.Errorf("vendor Source%s must use a literal filename; set it to %#q with a spec overlay",
+			number, filename)
+	}
+
+	if sources[number] != filename {
 		return "", errors.New("configured vendor filename does not match the extracted Source")
 	}
 

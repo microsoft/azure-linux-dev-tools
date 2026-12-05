@@ -19,10 +19,18 @@ replace-reason = "Regenerate the existing vendor source from patched inputs"
 # hash = "<reviewed digest>"
 # Optional native settings, relative to this TOML:
 # origin.config-file = "vendor-tools.toml"
+
+[[components.containerd.overlays]]
+description = "Use a stable vendor Source filename"
+type = "spec-set-tag"
+tag = "Source1"
+value = "containerd-2.3.5-vendor.tar.bz2"
 ```
 
 The output basename must be declared in TOML, never inferred from an upstream
-Source. The spec must reference that name to consume the archive. During private
+Source. Use the same literal name in the spec's vendor Source, adding an overlay
+if needed. RPM macros in that Source are rejected because release and history
+processing can change their expansion after generation. During private
 prep azldev can omit a single unconditional `tar -xf %{S:N}` (or
 `tar -xf %{SOURCEN}`) and its matching Source. Ambiguous layouts require a prep
 overlay. Replacing an upstream manifest entry requires explicit replacement intent.

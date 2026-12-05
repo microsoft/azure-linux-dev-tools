@@ -6,6 +6,7 @@ package spec_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +38,12 @@ Patch2: other.patch
 		expectedTags []string
 	}{
 		{
-			name:         "default legacy editor",
+			name:         "default structural editor",
+			expectedTags: []string{"Name", "Version", "Patch0", "Summary", "Patch1", "Summary", "Patch2"},
+		},
+		{
+			name:         "legacy editor",
+			options:      []spec.OpenOption{spec.WithEditor(spec.EditorLegacy)},
 			expectedTags: []string{"Name", "Version", "Patch0", "Summary", "Patch1", "Summary", "Patch2"},
 		},
 		{
@@ -115,24 +121,36 @@ Patch1: devel.patch
 `
 
 	tests := []struct {
-		name         string
-		packageName  string
-		options      []spec.OpenOption
-		expectedTags []string
+		name           string
+		packageName    string
+		options        []spec.OpenOption
+		expectedTags   []string
+		mutate         bool
+		expectMutation bool
 	}{
 		{
-			name:         "default legacy editor filters package",
+			name:           "default structural editor filters package",
+			packageName:    "devel",
+			expectedTags:   []string{"Summary", "Patch1"},
+			mutate:         true,
+			expectMutation: true,
+		},
+		{
+			name:         "legacy editor filters package",
 			packageName:  "devel",
+			options:      []spec.OpenOption{spec.WithEditor(spec.EditorLegacy)},
 			expectedTags: []string{"Summary", "Patch1"},
 		},
 		{
-			name:         "structural editor filters package and mutates it",
-			packageName:  "devel",
-			options:      []spec.OpenOption{spec.WithEditor(spec.EditorStructural)},
-			expectedTags: []string{"Summary", "Patch1"},
+			name:           "structural editor filters package and mutates it",
+			packageName:    "devel",
+			options:        []spec.OpenOption{spec.WithEditor(spec.EditorStructural)},
+			expectedTags:   []string{"Summary", "Patch1"},
+			mutate:         true,
+			expectMutation: true,
 		},
 		{
-			name:        "default legacy editor ignores unknown package",
+			name:        "unknown package",
 			packageName: "missing",
 		},
 	}
@@ -147,7 +165,7 @@ Patch1: devel.patch
 			require.NoError(t, specFile.VisitTagsPackage(
 				testCase.packageName, func(tagLine *spec.TagLine, ctx *spec.Context) error {
 					tags = append(tags, tagLine.Tag)
-					if testCase.name == "structural editor filters package and mutates it" && tagLine.Tag == "Summary" {
+					if testCase.mutate && tagLine.Tag == "Summary" {
 						ctx.ReplaceLine("Summary: Structural mutation")
 					}
 
@@ -155,7 +173,7 @@ Patch1: devel.patch
 				}))
 			assert.Equal(t, testCase.expectedTags, tags)
 
-			if testCase.options != nil {
+			if testCase.expectMutation {
 				var actual bytes.Buffer
 				require.NoError(t, specFile.Serialize(&actual))
 				assert.Contains(t, actual.String(), "Summary: Structural mutation")
@@ -325,7 +343,10 @@ func TestVisitPreservesMutationsBeforeVisitorError(t *testing.T) {
 		name    string
 		options []spec.OpenOption
 	}{
-		{name: "legacy editor"},
+		{
+			name:    "legacy editor",
+			options: []spec.OpenOption{spec.WithEditor(spec.EditorLegacy)},
+		},
 		{
 			name:    "structural editor",
 			options: []spec.OpenOption{spec.WithEditor(spec.EditorStructural)},
@@ -638,26 +659,96 @@ Name: value
 }
 
 func TestUpdateExistingTagUpdatesRepeatedConditionalTags(t *testing.T) {
-	specFile, err := spec.OpenSpec(strings.NewReader(`Name: example
-%if 0
-Release: 1
-%else
-Release: 2
-%endif
-`), spec.WithEditor(spec.EditorStructural))
-	require.NoError(t, err)
+	for _, editor := range []spec.EditorMode{spec.EditorLegacy, spec.EditorStructural} {
+		t.Run(string(editor), func(t *testing.T) {
+			for _, formatting := range []struct {
+				name     string
+				preserve bool
+			}{{name: "default"}, {name: "preserved", preserve: true}} {
+				t.Run(formatting.name, func(t *testing.T) {
+					for _, method := range []string{"update", "set"} {
+						t.Run(method, func(t *testing.T) {
+							input := []string{
+								"Name: example", "%if 0", "release:        1", "%else", "Release:\t 2", "%endif",
+							}
 
-	require.NoError(t, specFile.UpdateExistingTag("", "Release", "3%{?dist}"))
+							options := []spec.OpenOption{spec.WithEditor(editor)}
+							if formatting.preserve {
+								options = append(options, spec.WithPreservedReleaseFormatting())
+							}
 
-	var actual bytes.Buffer
-	require.NoError(t, specFile.Serialize(&actual))
-	assert.Equal(t, `Name: example
-%if 0
-Release: 3%{?dist}
-%else
-Release: 3%{?dist}
-%endif
-`, actual.String())
+							specFile, err := spec.OpenSpec(strings.NewReader(strings.Join(input, "\n")+"\n"), options...)
+							require.NoError(t, err)
+
+							if method == "update" {
+								err = specFile.UpdateExistingTag("", "Release", "3%{?dist}")
+							} else {
+								err = specFile.SetTag("", "Release", "3%{?dist}")
+							}
+
+							require.NoError(t, err)
+
+							var actual bytes.Buffer
+							require.NoError(t, specFile.Serialize(&actual))
+
+							input[2], input[4] = "Release: 3%{?dist}", "Release: 3%{?dist}"
+							if formatting.preserve {
+								input[2], input[4] = "release:        3%{?dist}", "Release:\t 3%{?dist}"
+							}
+
+							assert.Equal(t, strings.Join(input, "\n")+"\n", actual.String())
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestUpdateExistingTagFuncUpdatesEachTag(t *testing.T) {
+	errUpdate := errors.New("update failed")
+
+	for _, editor := range []spec.EditorMode{spec.EditorLegacy, spec.EditorStructural} {
+		t.Run(string(editor), func(t *testing.T) {
+			input := []string{
+				"Name: example", "%if 0", "Release:        1", "%else", "Release:\t 2.%{snap}", "%endif",
+			}
+
+			specFile, err := spec.OpenSpec(strings.NewReader(strings.Join(input, "\n")+"\n"),
+				spec.WithEditor(editor), spec.WithPreservedReleaseFormatting())
+			require.NoError(t, err)
+
+			releases, err := specFile.GetTags("", "Release")
+			require.NoError(t, err)
+			assert.Equal(t, []string{"1", "2.%{snap}"}, releases)
+
+			var seen []string
+
+			require.NoError(t, specFile.UpdateExistingTagFunc("", "Release", func(current string) (string, error) {
+				seen = append(seen, current)
+
+				return "1" + current, nil
+			}))
+			assert.Equal(t, []string{"1", "2.%{snap}"}, seen)
+
+			var actual bytes.Buffer
+			require.NoError(t, specFile.Serialize(&actual))
+
+			input[2], input[4] = "Release:        11", "Release:\t 12.%{snap}"
+			assert.Equal(t, strings.Join(input, "\n")+"\n", actual.String())
+
+			err = specFile.UpdateExistingTagFunc("", "Release", func(string) (string, error) {
+				return "", errUpdate
+			})
+			require.ErrorIs(t, err, errUpdate)
+
+			_, err = specFile.GetTags("", "Epoch")
+			require.ErrorIs(t, err, spec.ErrNoSuchTag)
+			require.ErrorIs(t, specFile.UpdateExistingTagFunc("", "Epoch", func(string) (string, error) {
+				return "1", nil
+			}), spec.ErrNoSuchTag)
+		})
+	}
 }
 
 func TestRemoveTag(t *testing.T) {
@@ -1298,6 +1389,131 @@ BuildRequires: gcc
 
 			assert.Equal(t, test.expectedOutput, actualOutput.String())
 		})
+	}
+}
+
+func TestAddPatchEntry(t *testing.T) {
+	tests := []struct {
+		name           string
+		input          string
+		expectedOutput string
+	}{
+		{
+			name: "groups with existing Patch tag",
+			input: `Name: test
+Source0: test-1.0.tar.gz
+Patch: fix-build.patch
+BuildRequires: gcc
+%if %{with zchunk}
+BuildRequires: zchunk-devel
+%endif
+
+%description
+Test
+`,
+			expectedOutput: `Name: test
+Source0: test-1.0.tar.gz
+Patch: fix-build.patch
+Patch1: new.patch
+BuildRequires: gcc
+%if %{with zchunk}
+BuildRequires: zchunk-devel
+%endif
+
+%description
+Test
+`,
+		},
+		{
+			name: "groups after last of multiple numbered Patch tags",
+			input: `Name: test
+Patch0: first.patch
+Patch1: second.patch
+BuildRequires: gcc
+`,
+			expectedOutput: `Name: test
+Patch0: first.patch
+Patch1: second.patch
+Patch2: new.patch
+BuildRequires: gcc
+`,
+		},
+		{
+			name: "placed after conditional containing last Patch tag",
+			input: `Name: test
+Patch0: first.patch
+%if 0%{?fedora}
+Patch1: fedora.patch
+%endif
+BuildRequires: gcc
+`,
+			expectedOutput: `Name: test
+Patch0: first.patch
+%if 0%{?fedora}
+Patch1: fedora.patch
+%endif
+Patch2: new.patch
+BuildRequires: gcc
+`,
+		},
+		{
+			name: "appends to patchlist when present",
+			input: `Name: test
+BuildRequires: gcc
+
+%patchlist
+first.patch
+`,
+			expectedOutput: `Name: test
+BuildRequires: gcc
+
+%patchlist
+first.patch
+new.patch
+`,
+		},
+		{
+			name: "appends to end of preamble without existing Patch tags",
+			input: `Name: test
+Source0: test-1.0.tar.gz
+BuildRequires: gcc
+
+%description
+Test
+`,
+			expectedOutput: `Name: test
+Source0: test-1.0.tar.gz
+BuildRequires: gcc
+
+Patch0: new.patch
+%description
+Test
+`,
+		},
+	}
+
+	editors := map[string][]spec.OpenOption{
+		"legacy":     nil,
+		"structural": {spec.WithEditor(spec.EditorStructural)},
+	}
+
+	for editorName, editorOptions := range editors {
+		for _, test := range tests {
+			t.Run(editorName+"/"+test.name, func(t *testing.T) {
+				specFile, err := spec.OpenSpec(strings.NewReader(test.input), editorOptions...)
+				require.NoError(t, err)
+
+				_, err = specFile.AddPatchEntry("", "new.patch")
+				require.NoError(t, err)
+
+				actualOutput := new(bytes.Buffer)
+
+				err = specFile.Serialize(actualOutput)
+				require.NoError(t, err)
+
+				assert.Equal(t, test.expectedOutput, actualOutput.String())
+			})
+		}
 	}
 }
 
@@ -2166,6 +2382,73 @@ func TestRemovePatchEntry(t *testing.T) {
 	}
 }
 
+func TestAddPatchEntryAssignedNumber(t *testing.T) {
+	tests := []struct {
+		name        string
+		lines       []string
+		packageName string
+		wantNumber  int
+		wantError   bool
+	}{
+		{
+			name:       "first patch is zero",
+			lines:      []string{"Name: example"},
+			wantNumber: 0,
+		},
+		{
+			name:       "uses highest number rather than patch count",
+			lines:      []string{"Name: example", "Patch12: last.patch", "Patch2: first.patch"},
+			wantNumber: 13,
+		},
+		{
+			name:       "patchlist has no explicitly assigned number",
+			lines:      []string{"Name: example", "Patch12: old.patch", "", "%patchlist", "existing.patch"},
+			wantNumber: -1,
+		},
+		{
+			name:        "failed registration has no assigned number",
+			lines:       []string{"Name: example", "Patch12: old.patch"},
+			packageName: "missing",
+			wantNumber:  -1,
+			wantError:   true,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			specFile, err := spec.OpenSpec(
+				strings.NewReader(strings.Join(testCase.lines, "\n")+"\n"), spec.WithEditor(spec.EditorStructural))
+			require.NoError(t, err)
+
+			number, err := specFile.AddPatchEntry(testCase.packageName, "new.patch")
+			assert.Equal(t, testCase.wantNumber, number)
+
+			if testCase.wantError {
+				require.ErrorIs(t, err, spec.ErrSectionNotFound)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			var actual bytes.Buffer
+			require.NoError(t, specFile.Serialize(&actual))
+
+			if number < 0 {
+				assert.Contains(t, actual.String(), "%patchlist\nexisting.patch\nnew.patch")
+			} else {
+				value, err := specFile.GetTag("", fmt.Sprintf("Patch%d", number))
+				require.NoError(t, err)
+				assert.Equal(t, "new.patch", value)
+
+				nextNumber, err := specFile.AddPatchEntry("", "next.patch")
+				require.NoError(t, err)
+				assert.Equal(t, number+1, nextNumber)
+			}
+		})
+	}
+}
+
 func TestPatchlistEditsApplyToRepeatedSections(t *testing.T) {
 	input := `Name: example
 %if 0
@@ -2180,7 +2463,9 @@ old.patch
 	t.Run("add", func(t *testing.T) {
 		specFile, err := spec.OpenSpec(strings.NewReader(input), spec.WithEditor(spec.EditorStructural))
 		require.NoError(t, err)
-		require.NoError(t, specFile.AddPatchEntry("", "new.patch"))
+		number, err := specFile.AddPatchEntry("", "new.patch")
+		require.NoError(t, err)
+		assert.Equal(t, -1, number)
 
 		var actual bytes.Buffer
 		require.NoError(t, specFile.Serialize(&actual))
