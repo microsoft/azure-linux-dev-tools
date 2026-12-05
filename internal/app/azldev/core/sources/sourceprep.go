@@ -24,6 +24,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders/fedorasource"
+	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/mock"
 	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/spec"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/dirdiff"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
@@ -247,6 +248,10 @@ type sourcePreparerImpl struct {
 	// source preparation. Git-tracked files are still fetched.
 	skipLookaside bool
 
+	goVendorRunner  *mock.Runner
+	vendorFetchOnly bool
+	renderManifest  bool
+
 	skipLocalSpecConfig bool
 
 	// cmdFactory is used to shell out to git for fingerprint change detection
@@ -355,8 +360,12 @@ func (p *sourcePreparerImpl) PrepareSources(
 		}
 	}
 
+	declaredConfig := component.GetConfig()
+	vendor := p.needsVendorInputs(declaredConfig)
+	p = p.withVendorDownloads(vendor)
+
 	// Fetch the component first (spec, sidecar files, and upstream source tarballs).
-	err := p.sourceManager.FetchComponent(ctx, component, outputDir, p.componentFetchOptions(applyOverlays)...)
+	err := p.sourceManager.FetchComponent(ctx, component, outputDir, p.componentFetchOptions(vendor, applyOverlays)...)
 	if err != nil {
 		return fmt.Errorf("failed to fetch sources for component %#q:\n%w",
 			component.GetName(), err)
@@ -377,23 +386,9 @@ func (p *sourcePreparerImpl) PrepareSources(
 		}
 	}
 
-	fingerprintConfig := component.GetConfig()
-
-	if applyOverlays {
-		repackedArchives, err := p.applyOverlaysToSources(component, outputDir, macros)
-		if err != nil {
-			return err
-		}
-
-		fingerprintConfig, err = p.updateSourcesFile(component, outputDir, repackedArchives)
-		if err != nil {
-			return fmt.Errorf("failed to update 'sources' file for component %#q:\n%w",
-				component.GetName(), err)
-		}
-	} else {
-		slog.Warn("Sources prepared without applying overlays;"+
-			" 'sources' file will not include entries from the 'source-files' configuration",
-			"component", component.GetName())
+	component, fingerprintConfig, err := p.prepareSourceArtifacts(ctx, component, outputDir, macros, applyOverlays, vendor)
+	if err != nil {
+		return err
 	}
 
 	if p.prepareOverlaidSources != nil {
@@ -403,6 +398,8 @@ func (p *sourcePreparerImpl) PrepareSources(
 	}
 
 	// Record the changes as synthetic git history when dist-git creation is enabled.
+	fingerprintConfig = vendorFingerprintConfig(fingerprintConfig, declaredConfig)
+
 	if p.withGitRepo {
 		if err := p.trySyntheticHistory(ctx, component, fingerprintConfig, outputDir); err != nil {
 			return fmt.Errorf("failed to generate synthetic history for component %#q:\n%w",
@@ -410,16 +407,84 @@ func (p *sourcePreparerImpl) PrepareSources(
 		}
 	}
 
+	return p.removePrivateVendorHistory(outputDir, vendor)
+}
+
+func (p *sourcePreparerImpl) prepareSourceArtifacts(
+	ctx context.Context, component components.Component, outputDir string,
+	macros map[string]string, applyOverlays, vendor bool,
+) (components.Component, *projectconfig.ComponentConfig, error) {
+	var repackedArchives []string
+
+	if applyOverlays {
+		var err error
+
+		repackedArchives, err = p.applyOverlaysToSources(component, outputDir, macros)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if p.generatesVendor(vendor) {
+		var err error
+
+		component, err = p.prepareVendorSources(ctx, component, outputDir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("preparing Go vendor source:\n%w", err)
+		}
+	}
+
+	if !applyOverlays && !p.generatesVendor(vendor) {
+		slog.Warn("Sources prepared without applying overlays;"+
+			" 'sources' file will not include entries from the 'source-files' configuration",
+			"component", component.GetName())
+
+		return component, component.GetConfig(), nil
+	}
+
+	fingerprintConfig, err := p.updateSourcesFile(component, outputDir, repackedArchives)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to update 'sources' file for component %#q:\n%w",
+			component.GetName(), err)
+	}
+
+	return component, fingerprintConfig, nil
+}
+
+func (p *sourcePreparerImpl) withVendorDownloads(vendor bool) *sourcePreparerImpl {
+	if !vendor {
+		return p
+	}
+
+	effective := *p
+	effective.skipLookaside = false
+
+	return &effective
+}
+
+func (p *sourcePreparerImpl) generatesVendor(vendor bool) bool {
+	return vendor && !p.vendorFetchOnly
+}
+
+func (p *sourcePreparerImpl) removePrivateVendorHistory(directory string, vendor bool) error {
+	if !vendor || p.withGitRepo || p.vendorFetchOnly || p.dryRunnable.DryRun() {
+		return nil
+	}
+
+	if err := p.fs.RemoveAll(filepath.Join(directory, ".git")); err != nil {
+		return fmt.Errorf("removing private vendor history:\n%w", err)
+	}
+
 	return nil
 }
 
-func (p *sourcePreparerImpl) componentFetchOptions(applyOverlays bool) []sourceproviders.FetchComponentOption {
+func (p *sourcePreparerImpl) componentFetchOptions(vendor, applyOverlays bool) []sourceproviders.FetchComponentOption {
 	var options []sourceproviders.FetchComponentOption
 	if p.withoutLockfile {
 		options = append(options, sourceproviders.WithSingleBranch())
 	}
 
-	if p.withGitRepo && (applyOverlays || p.skipSyntheticHistory) {
+	if vendor || (p.withGitRepo && (applyOverlays || p.skipSyntheticHistory)) {
 		options = append(options, sourceproviders.WithPreserveGitDir())
 	}
 
@@ -850,7 +915,10 @@ func (p *sourcePreparerImpl) DiffSources(
 	defer fileutils.RemoveAllAndUpdateErrorIfNil(p.fs, originalDir, &err)
 
 	// Prepare sources without applying overlays, to get the original tree.
-	if err := p.PrepareSources(ctx, component, originalDir, false /* applyOverlays */); err != nil {
+	fetcher := *p
+
+	fetcher.vendorFetchOnly = true
+	if err := fetcher.PrepareSources(ctx, component, originalDir, false /* applyOverlays */); err != nil {
 		return nil, err
 	}
 
@@ -876,6 +944,10 @@ func (p *sourcePreparerImpl) DiffSources(
 	macros := p.resolveMacros(ctx, component, overlaidDir, true)
 	if _, err := p.applyOverlaysToSources(component, overlaidDir, macros); err != nil {
 		return nil, fmt.Errorf("failed to apply overlays for component %#q:\n%w", component.GetName(), err)
+	}
+
+	if _, err := p.prepareVendorSources(ctx, component, overlaidDir); err != nil {
+		return nil, err
 	}
 
 	// Diff the original tree against the overlaid tree.
@@ -1163,6 +1235,13 @@ func (p *sourcePreparerImpl) buildSourceEntries(
 	appendLines := make([]string, 0, len(sourceFiles))
 
 	for index := range sourceFiles {
+		if p.renderManifest && sourceFiles[index].Origin.Type == projectconfig.OriginTypeGoVendor {
+			if sourceFiles[index].Hash == "" || sourceFiles[index].HashType == "" {
+				return nil, errors.New("render requires 'hash' and 'hash-type' for 'go-vendor'; " +
+					"run 'component prepare-sources' and pin the digest from its 'sources' file")
+			}
+		}
+
 		formatted, isReplacement, resolvedRef, err := p.processSourceRef(
 			sourceFiles[index], existingByName, componentName, outputDir)
 		if err != nil {

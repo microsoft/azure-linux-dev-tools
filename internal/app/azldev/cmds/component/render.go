@@ -103,9 +103,9 @@ Within the output directory, components are organized into letter-prefixed
 subdirectories based on the first character of their name (e.g., specs/c/curl,
 specs/v/vim).
 
-Unlike prepare-sources, render skips downloading source tarballs from the
-lookaside cache — only spec files, patches, scripts, and other git-tracked
-sidecar files are included. Multiple components can be rendered at once.
+Render normally skips lookaside archives, retaining specs and git-tracked sidecars.
+Go vendor sources are rendered from their configured digests without generating
+the archive. Multiple components can be rendered at once.
 
 Render mode is selected per component by lockless-components.txt beside the
 top-level azldev.toml. Each nonempty line names one component to render without
@@ -628,7 +628,7 @@ func prepareComponentSources(
 	// WithSkipLookaside avoids expensive tarball downloads — only spec +
 	// sidecar files are needed for rendering.
 	preparerOpts := append(gitRepoPreparerOptionsForMode(env, distro, lockless),
-		sources.WithSkipLookaside(),
+		sources.WithRenderManifest(),
 		sources.WithUpstreamProvenance(sources.FedoraDistTag(distro.Ref.Name, distro.Version.ReleaseVer)),
 	)
 	hooks := &locklessRenderHooks{}

@@ -92,7 +92,7 @@ func TestDownloadDistGitSources_ConfiguredOrigins(t *testing.T) {
 				t.Cleanup(gock.OffAll)
 			}
 
-			err := downloadDistGitSources(env.Env, resolveComponents(t, env, "curl")[0], dir)
+			err := downloadDistGitSources(env.Env, resolveComponents(t, env, "curl")[0], dir, nil)
 			if testCase.wantError != "" {
 				require.ErrorContains(t, err, testCase.wantError)
 
@@ -105,6 +105,74 @@ func TestDownloadDistGitSources_ConfiguredOrigins(t *testing.T) {
 			content, err := fileutils.ReadFile(env.FS(), filepath.Join(dir, filename))
 			require.NoError(t, err)
 			require.Equal(t, payload, string(content))
+		})
+	}
+}
+
+func TestDownloadDistGitSources_RegeneratesCommittedVendor(t *testing.T) {
+	const (
+		name   = "vendor.tar.bz2"
+		digest = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+		dir    = "/project/dist-git"
+	)
+	for _, testCase := range []struct{ label, manifest, payload, wantErr string }{
+		{"matching digest", "SHA256 (" + name + ") = " + digest + "\n", "hello world", ""},
+		{"wrong bytes", "SHA256 (" + name + ") = " + digest + "\n", "different", "vendor hash mismatch"},
+		{"missing pin", "", "", "missing from committed 'sources' manifest"},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			env := testutils.NewTestEnv(t)
+			env.Config.LocklessComponents = map[string]bool{"app": true}
+			env.Config.Components["app"] = projectconfig.ComponentConfig{
+				Name: "app", SourceFiles: []projectconfig.SourceFileReference{{
+					Filename: name, Origin: projectconfig.Origin{Type: projectconfig.OriginTypeGoVendor},
+				}},
+			}
+			env.CmdFactory.RegisterCommandInSearchPath(mock.MockBinary)
+
+			spec := "Name: app\nSource0: app.tar.gz\nSource1: " + name + "\n%prep\n%setup -q\ntar -xf %{S:1}\n"
+			require.NoError(t, fileutils.WriteFile(env.FS(), dir+"/app.spec", []byte(spec), fileperms.PublicFile))
+
+			manifest := testCase.manifest
+			if manifest != "" {
+				manifest += "SHA256 (app.tar.gz) = " + digest + "\n"
+				gock.New("https://example.com").Get("/lookaside/app/app.tar.gz/sha256/" + digest + "/app.tar.gz").
+					Reply(200).BodyString("hello world")
+				t.Cleanup(gock.OffAll)
+			}
+
+			require.NoError(t, fileutils.WriteFile(env.FS(), dir+"/sources", []byte(manifest), fileperms.PublicFile))
+			env.CmdFactory.RunAndGetOutputHandler = func(cmd *exec.Cmd) (string, error) {
+				require.Contains(t, strings.Join(cmd.Args, " "), "go_vendor_archive")
+				require.NotEmpty(t, manifest, "must reject an absent pin before regeneration")
+
+				input, err := fileutils.ReadFile(env.FS(), dir+"/app.tar.gz")
+				require.NoError(t, err)
+				require.Equal(t, "hello world", string(input))
+
+				settings, err := fileutils.Glob(env.FS(), filepath.Join(env.Env.WorkDir(), "go-vendor/*/output/config.toml"))
+				require.NoError(t, err)
+				require.Len(t, settings, 1)
+				require.NoError(t, fileutils.WriteFile(env.FS(), filepath.Join(filepath.Dir(settings[0]), name),
+					[]byte(testCase.payload), fileperms.PublicFile))
+
+				return "", nil
+			}
+
+			err := downloadDistGitSources(env.Env, resolveComponents(t, env, "app")[0], dir, nil)
+			if testCase.wantErr != "" {
+				require.ErrorContains(t, err, testCase.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+
+			actual, err := fileutils.ReadFile(env.FS(), dir+"/sources")
+			require.NoError(t, err)
+			require.Equal(t, manifest, string(actual))
+
+			exists, err := fileutils.Exists(env.FS(), dir+"/"+name)
+			require.NoError(t, err)
+			require.Equal(t, testCase.wantErr == "", exists)
 		})
 	}
 }

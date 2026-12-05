@@ -192,6 +192,16 @@ func TestComponentTomlSkillDocumentsRPMDevBumpspecPreview(t *testing.T) {
 	assert.Contains(t, doc, "no bumpspec runtime discovery occurs")
 }
 
+func TestComponentSkillDocumentsVendorSource(t *testing.T) {
+	for _, mode := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(mode).SkillDocument("azldev-comp-toml", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, `origin.type = "go-vendor"`)
+		assert.Contains(t, doc, "never converts the spec")
+		assert.Contains(t, doc, "render writes the pin without generation")
+	}
+}
+
 func TestOverlaysSkillDocumentsSpecEditorDeprecation(t *testing.T) {
 	for _, withoutLockfile := range []bool{false, true} {
 		t.Run(map[bool]string{false: "lock-file", true: "without-lockfile"}[withoutLockfile], func(t *testing.T) {
