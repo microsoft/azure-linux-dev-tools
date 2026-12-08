@@ -55,6 +55,12 @@ func TestTMTLocalReporting(t *testing.T) {
 		})
 	test.AddDirRecursive(t, "fixture", filepath.Join("testdata", "tmt-local"))
 	test.AddDirRecursive(t, "root-fixture", filepath.Join("testdata", "tmt-root"))
+	for _, name := range []string{"multi", "pass-empty"} {
+		dir := name + "-fixture"
+		test.AddSingleFile(filepath.Join(dir, ".fmf", "version"), filepath.Join("testdata", "tmt-local", ".fmf", "version"))
+		test.AddSingleFile(filepath.Join(dir, "tests.fmf"), filepath.Join("testdata", "tmt-local", "tests.fmf"))
+		test.AddSingleFile(filepath.Join(dir, "plans.fmf"), filepath.Join("testdata", "tmt-local-"+name, "plans.fmf"))
+	}
 	test.AddSingleFile("project/azldev.toml", filepath.Join("testdata", "tmt-virtual", "azldev.toml"))
 	test.AddSingleFile("project/azldev-tmt-probe.spec", filepath.Join("testdata", "tmt-virtual", "azldev-tmt-probe.spec"))
 	results, err := test.Run(t)

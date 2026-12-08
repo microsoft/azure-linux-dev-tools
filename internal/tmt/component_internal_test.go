@@ -470,7 +470,7 @@ func TestUnmappedLocalSourceRunsExplicitPlan(t *testing.T) {
 	require.NoError(t, preflightTMTTests(resolved, sourceDir, tmtProvisionLocal))
 	require.NoError(t, runOneTMTTest(testEnv.Env, resolved[0], tmtRunSettings{
 		WorkDir: "/project/work", TMTProgramPath: tmtProgram, Provision: tmtProvisionLocal, SourceDir: sourceDir,
-	}))
+	}, &azldev.TestRunResult{}))
 
 	var tmtArgs []string
 
