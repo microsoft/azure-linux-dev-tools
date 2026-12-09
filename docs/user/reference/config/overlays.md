@@ -241,9 +241,17 @@ When a single logical change (a CVE backport, a feature disablement, a Fedora ch
 
 ### Layout
 
-Set `overlay-files` on the component to one or more globs (relative to the component config) and drop one overlay file per logical change into a directory of your choosing. The conventional layout uses a sibling `overlays/` directory and a `*.overlay.toml` filename suffix, but neither is required — `overlay-files` is just a glob, so any layout you can describe with `**`/`*` patterns works.
+Before adding `overlay-files` to a component, check its existing configuration and the applicable project, distro, and component-group defaults. If it already inherits `overlay-files = ["overlays/*.overlay.toml"]`, add new matching files to the component's `overlays/` directory without repeating the setting in its `.comp.toml`. An existing `overlays/` directory is a useful clue, but **the directory alone does not enable discovery**: a matching `overlay-files` pattern must be configured or inherited.
 
-`overlay-files` can also be inherited from `default-component-config` at the project, distro, or component-group level. Inherited relative patterns are still resolved for each concrete component: from its component config file when it has one, or from the matched spec file's directory when it is discovered by a component group's `specs` pattern. This makes defaults useful for component-local discovery patterns such as `overlay-files = ["overlays/*.overlay.toml"]`. If a component sets `overlay-files`, that value replaces the inherited list; use `overlay-files = []` to disable inherited overlay files for a component, or include both patterns explicitly when you want to keep default discovery and add component-specific locations.
+`overlay-files` is inherited from `default-component-config` at the project, distro, or component-group level. Inherited relative patterns are resolved for each concrete component: from its component config file when it has one, or from the matched spec file's directory when it is discovered by a component group's `specs` pattern. For example, Azure Linux already defines this project-wide default in [`base/comps/components.toml`](https://github.com/microsoft/azurelinux/blob/4.0/base/comps/components.toml):
+
+```toml
+# Azure Linux: base/comps/components.toml
+[default-component-config]
+overlay-files = ["overlays/*.overlay.toml"]
+```
+
+Azure Linux components that inherit this setting need no component-level `overlay-files` declaration. For example, adding matching files to the following component layout requires no change to its `.comp.toml`:
 
 ```
 base/comps/mypackage/
@@ -257,8 +265,9 @@ base/comps/mypackage/
 ```toml
 # mypackage.comp.toml
 [components.mypackage]
-overlay-files = ["overlays/*.overlay.toml"]
 ```
+
+Set component-level `overlay-files` only when no applicable pattern is configured or when the component needs a different list. A component value **replaces**, rather than extends, the inherited list: use `overlay-files = []` to disable inherited overlay files, or include both the inherited and additional patterns to keep both locations. The `overlays/` directory and `*.overlay.toml` suffix are conventions, not requirements; explicit patterns can describe other layouts with `**`/`*`.
 
 Files are loaded in **filename (lexicographic) order** within each glob, using the full path as a tie-breaker when multiple matches have the same filename. Globs are concatenated in declaration order, so prefix each file with a numeric ordinal (`0001-`, `0002-`, …) to make the apply order obvious and stable. Files that don't match any of your globs are ignored, so you can keep `README.md` or other notes alongside without naming them out explicitly. A declared glob that matches no files contributes no overlays; a literal path without wildcard characters must match a file.
 
