@@ -1127,6 +1127,10 @@ func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string
 	var vars []string
 
 	if pluginDir != "" {
+		if inherited := env.OSEnv().Getenv("TMT_PLUGINS"); inherited != "" {
+			pluginDir += string(os.PathListSeparator) + inherited
+		}
+
 		vars = append(vars, "TMT_PLUGINS="+pluginDir)
 	}
 
