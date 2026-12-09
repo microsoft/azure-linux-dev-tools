@@ -1124,6 +1124,7 @@ func TestTMTCommandEnv(t *testing.T) {
 		pluginDir      string
 		provision      string
 		bootTimeoutSet string
+		pluginsSet     string
 		expected       []string
 	}{
 		"local provisioner acknowledges host modification": {
@@ -1140,15 +1141,37 @@ func TestTMTCommandEnv(t *testing.T) {
 			bootTimeoutSet: "900",
 			expected:       []string{"TMT_FEELING_SAFE=1"},
 		},
+		"virtual provisioner keeps a caller plugin directory": {
+			pluginDir:  "/work/test/tmt-plugins",
+			provision:  ProvisionVirtual,
+			pluginsSet: "/caller/plugins",
+			expected:   []string{"TMT_PLUGINS=/work/test/tmt-plugins:/caller/plugins", "TMT_BOOT_TIMEOUT=300"},
+		},
+		"virtual provisioner keeps several caller plugin directories": {
+			pluginDir:  "/work/test/tmt-plugins",
+			provision:  ProvisionVirtual,
+			pluginsSet: "/caller/one:/caller/two",
+			expected:   []string{"TMT_PLUGINS=/work/test/tmt-plugins:/caller/one:/caller/two", "TMT_BOOT_TIMEOUT=300"},
+		},
+		"caller plugins are inherited unchanged without a generated directory": {
+			provision:  tmtProvisionLocal,
+			pluginsSet: "/caller/plugins",
+			expected:   []string{"TMT_BOOT_TIMEOUT=300", "TMT_FEELING_SAFE=1"},
+		},
 	}
 
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			testEnv := testutils.NewTestEnv(t)
+			osEnv, ok := testEnv.TestOSEnv.(*testctx.TestOSEnv)
+			require.True(t, ok)
+
 			if testCase.bootTimeoutSet != "" {
-				osEnv, ok := testEnv.TestOSEnv.(*testctx.TestOSEnv)
-				require.True(t, ok)
 				osEnv.SetEnv("TMT_BOOT_TIMEOUT", testCase.bootTimeoutSet)
+			}
+
+			if testCase.pluginsSet != "" {
+				osEnv.SetEnv("TMT_PLUGINS", testCase.pluginsSet)
 			}
 
 			vars := tmtCommandEnv(testEnv.Env, testCase.pluginDir, testCase.provision)
