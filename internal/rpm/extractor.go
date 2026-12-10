@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cavaliergopher/cpio"
 	rpmlib "github.com/cavaliergopher/rpm"
@@ -97,6 +98,30 @@ func (e *RPMExtractorImpl) Extract(rpmStream io.Reader, destinationPath string) 
 	return nil
 }
 
+func containedPath(destinationPath, name string) (string, error) {
+	target := filepath.Join(destinationPath, name)
+
+	rel, err := filepath.Rel(destinationPath, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("cpio entry %#q escapes destination %#q", name, destinationPath)
+	}
+
+	return target, nil
+}
+
+func validateSymlinkTarget(name, linkname string) error {
+	if filepath.IsAbs(linkname) {
+		return fmt.Errorf("cpio symlink %#q has absolute target %#q", name, linkname)
+	}
+
+	resolved := filepath.Clean(filepath.Join(filepath.Dir(name), linkname))
+	if resolved == ".." || strings.HasPrefix(resolved, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("cpio symlink %#q resolves to non-local path %#q (target %#q)", name, resolved, linkname)
+	}
+
+	return nil
+}
+
 func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, destinationPath string) error {
 	cpioReader := cpio.NewReader(payloadReader)
 
@@ -122,7 +147,11 @@ func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, desti
 			"size", hdr.Size,
 			"mode", hdr.FileInfo().Mode())
 
-		targetPath := filepath.Join(destinationPath, hdr.Name)
+		targetPath, err := containedPath(destinationPath, hdr.Name)
+		if err != nil {
+			return err
+		}
+
 		if hdr.Mode.IsDir() {
 			err = e.fs.MkdirAll(targetPath, hdr.FileInfo().Mode())
 		} else {
@@ -151,6 +180,10 @@ func (e *RPMExtractorImpl) extractNonDir(hdr *cpio.Header, targetPath string, cp
 			return fmt.Errorf("failed to extract regular file %#q:\n%w", hdr.Name, err)
 		}
 	} else {
+		if err := validateSymlinkTarget(hdr.Name, hdr.Linkname); err != nil {
+			return err
+		}
+
 		err := e.fsLinker.SymlinkIfPossible(hdr.Linkname, targetPath)
 		if err != nil {
 			return fmt.Errorf("failed to create symlink %#q for %#q:\n%w", hdr.Linkname, targetPath, err)
