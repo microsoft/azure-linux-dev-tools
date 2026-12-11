@@ -74,7 +74,8 @@ files fail. Without one, azldev reuses the sidecar referenced by
 `%go_vendor_license_* -c %{S:N}`, then `go-vendor-tools.toml` when present, otherwise
 tool defaults. The selected file's contents affect fingerprints independently of
 checkout paths. Native `general.go_mod_dir = "."` selects the prepared source root; a conflicting component
-origin `module-dir` fails. Hooks execute inside the generation chroot with
+origin `module-dir` fails. The selected directory can contain either `go.mod` for
+a single module or `go.work` for a workspace. Hooks execute inside the generation chroot with
 `GVT_CWD` pointing at staged dist-git. Treat settings and hooks as trusted build code.
 
 For initial preparation, omit `hash`: azldev computes and records the generated

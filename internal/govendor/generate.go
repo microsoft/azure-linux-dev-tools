@@ -56,8 +56,22 @@ func Generate(ctx context.Context, fs opctx.FS, base *mock.Runner, req Request) 
 }
 
 func stage(fs opctx.FS, req Request) (string, error) {
-	relative, err := filepath.Rel(req.SourceDir, req.WorkDir)
-	if err != nil || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))) {
+	source, err := filepath.Abs(req.SourceDir)
+	if err != nil {
+		return "", fmt.Errorf("resolving prepared source directory:\n%w", err)
+	}
+
+	work, err := filepath.Abs(req.WorkDir)
+	if err != nil {
+		return "", fmt.Errorf("resolving vendor work directory:\n%w", err)
+	}
+
+	relative, err := filepath.Rel(source, work)
+	if err != nil {
+		return "", fmt.Errorf("comparing vendor work and source directories:\n%w", err)
+	}
+
+	if filepath.IsLocal(relative) {
 		return "", errors.New("vendor work directory must be outside the prepared sources")
 	}
 
@@ -215,7 +229,8 @@ func generationCommand(req Request, arch string) ([]string, error) {
 		"IFS= read -r root < /tmp/azldev-vendor/azldev-vendor-root",
 		`cd "$root"`,
 		"cd " + quote(cmp.Or(module, ".")),
-		quote("test", "-f", filepath.Join(config.General.ModuleDir, "go.mod")),
+		quote("test", "-f", filepath.Join(config.General.ModuleDir, "go.mod")) + " || " +
+			quote("test", "-f", filepath.Join(config.General.ModuleDir, "go.work")),
 		`root=$(pwd -P)`,
 		"cd /azldev-vendor-sources",
 		quote("go_vendor_archive", "create", "--config", "/azldev-vendor-output/config.toml",

@@ -20,6 +20,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestStageWithRelativeSourceDir(t *testing.T) {
+	fs := testctx.NewCtx().FS()
+	req := Request{SourceDir: "prepared", SpecName: "app.spec"}
+	require.NoError(t, fileutils.MkdirAll(fs, req.SourceDir))
+
+	source, err := filepath.Abs(req.SourceDir)
+	require.NoError(t, err)
+
+	for _, work := range []string{source, filepath.Join(source, "scratch")} {
+		req.WorkDir = work
+		_, err := stage(fs, req)
+		require.ErrorContains(t, err, "must be outside")
+	}
+
+	req.WorkDir = source + "-scratch"
+	_, err = stage(fs, req)
+	require.NoError(t, err)
+}
+
 func TestGenerationFailureScrubsRoot(t *testing.T) {
 	ctx := testctx.NewCtx()
 	ctx.CmdFactory.RegisterCommandInSearchPath(mock.MockBinary)
@@ -84,9 +103,9 @@ func TestGenerationModuleLayout(t *testing.T) {
 		assert.Contains(t, command[len(command)-1], "--target aarch64")
 
 		if req.Config == "" {
-			assert.Contains(t, command[len(command)-1], "cd cmd/app\ntest -f go.mod")
+			assert.Contains(t, command[len(command)-1], "cd cmd/app\ntest -f go.mod || test -f go.work")
 		} else {
-			assert.Contains(t, command[len(command)-1], "cd .\ntest -f cmd/app/go.mod")
+			assert.Contains(t, command[len(command)-1], "cd .\ntest -f cmd/app/go.mod || test -f cmd/app/go.work")
 		}
 	}
 
