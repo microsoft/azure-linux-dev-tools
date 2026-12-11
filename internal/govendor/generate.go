@@ -5,6 +5,7 @@
 package govendor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -171,14 +172,16 @@ func generationCommand(req Request, arch string) ([]string, error) {
 	}
 
 	for _, directory := range []string{req.ModuleDir, config.General.ModuleDir} {
-		if directory != "" {
-			if err := fileutils.ValidateRelPath(directory); err != nil {
-				return nil, fmt.Errorf("validating module directory:\n%w", err)
-			}
+		if directory == "" || directory == "." {
+			continue
+		}
 
-			if strings.ContainsAny(directory, "%\r\n") {
-				return nil, errors.New("invalid Go vendor module directory")
-			}
+		if err := fileutils.ValidateRelPath(directory); err != nil {
+			return nil, fmt.Errorf("validating module directory:\n%w", err)
+		}
+
+		if strings.ContainsAny(directory, "%\r\n") {
+			return nil, errors.New("invalid Go vendor module directory")
 		}
 	}
 
@@ -189,10 +192,6 @@ func generationCommand(req Request, arch string) ([]string, error) {
 		}
 
 		module = ""
-	}
-
-	if module == "" {
-		module = "."
 	}
 
 	quote := shellquote.Join
@@ -215,7 +214,7 @@ func generationCommand(req Request, arch string) ([]string, error) {
 		quote(prep...),
 		"IFS= read -r root < /tmp/azldev-vendor/azldev-vendor-root",
 		`cd "$root"`,
-		"cd " + quote(module),
+		"cd " + quote(cmp.Or(module, ".")),
 		quote("test", "-f", filepath.Join(config.General.ModuleDir, "go.mod")),
 		`root=$(pwd -P)`,
 		"cd /azldev-vendor-sources",

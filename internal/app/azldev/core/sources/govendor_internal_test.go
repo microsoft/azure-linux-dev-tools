@@ -62,9 +62,9 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 
 			input := strings.Join([]string{
 				"Name: app", "Version: 1", "Release: 1", "License: MIT",
-				"Source0: app.tar.gz", "Source5: vendor.tar.bz2", "%description", "App", "%prep",
+				"Source0: app.tar.gz", "Source5: vendor.tar.bz2", "Source8: %{name}-vendor.toml", "%description", "App", "%prep",
 				"%setup -q", "tar -xf %{S:5}", "%build", "make build", "%install", "make install",
-				"%files", "/usr/bin/app", "",
+				"%go_vendor_license_install -c %{S:8}", "%files", "/usr/bin/app", "",
 			}, "\n")
 			if mode == newSource {
 				input = strings.ReplaceAll(input, "Source5: vendor.tar.bz2\n", "")

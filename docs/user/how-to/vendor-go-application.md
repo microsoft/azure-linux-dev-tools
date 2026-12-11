@@ -69,11 +69,11 @@ Native settings stay in a separate file:
 use_module_proxy = true
 ```
 
-An explicit file replaces native settings, including when empty; missing/invalid
+An explicit file bypasses upstream sidecar discovery and replaces native settings, including when empty; missing/invalid
 files fail. Without one, azldev reuses the sidecar referenced by
 `%go_vendor_license_* -c %{S:N}`, then `go-vendor-tools.toml` when present, otherwise
 tool defaults. The selected file's contents affect fingerprints independently of
-checkout paths. Native `general.go_mod_dir` is honored; a conflicting component
+checkout paths. Native `general.go_mod_dir = "."` selects the prepared source root; a conflicting component
 origin `module-dir` fails. Hooks execute inside the generation chroot with
 `GVT_CWD` pointing at staged dist-git. Treat settings and hooks as trusted build code.
 

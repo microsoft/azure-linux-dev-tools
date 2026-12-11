@@ -68,6 +68,12 @@ func TestReadArtifactRejectsInvalidOutputs(t *testing.T) {
 }
 
 func TestGenerationModuleLayout(t *testing.T) {
+	root, err := generationCommand(Request{}, "aarch64")
+	require.NoError(t, err)
+	explicitRoot, err := generationCommand(Request{Config: "[general]\ngo_mod_dir = '.'\n"}, "aarch64")
+	require.NoError(t, err)
+	assert.Equal(t, root, explicitRoot)
+
 	for _, req := range []Request{
 		{ModuleDir: "cmd/app"},
 		{Config: "[general]\ngo_mod_dir = 'cmd/app'\n"},

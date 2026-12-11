@@ -28,7 +28,7 @@ var (
 
 // PrepareVendorSource removes only the selected vendor input from private prep.
 // The caller remains responsible for the original spec's archive consumption.
-func PrepareVendorSource(data []byte, filename string) (*VendorPrep, error) {
+func PrepareVendorSource(data []byte, filename string, discoverConfig bool) (*VendorPrep, error) {
 	if err := fileutils.ValidateFilename(filename); err != nil {
 		return nil, fmt.Errorf("validating vendor filename:\n%w", err)
 	}
@@ -49,7 +49,7 @@ func PrepareVendorSource(data []byte, filename string) (*VendorPrep, error) {
 		return nil, errors.New("go vendor generation requires an unconditional '%prep' section")
 	}
 
-	sources, configNumber, err := vendorSourceTags(tree)
+	sources, configNumber, err := vendorSourceTags(tree, discoverConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func PrepareVendorSource(data []byte, filename string) (*VendorPrep, error) {
 	}, nil
 }
 
-func vendorSourceTags(tree *specTree) (sources map[string]string, configNumber string, err error) {
+func vendorSourceTags(tree *specTree, discoverConfig bool) (sources map[string]string, configNumber string, err error) {
 	sources = map[string]string{}
 	err = tree.VisitAllLines(func(section, pkg string, line *lineHandle) error {
 		tag, value, ok := parseTagLine(line.Text)
@@ -98,6 +98,10 @@ func vendorSourceTags(tree *specTree) (sources map[string]string, configNumber s
 			}
 
 			sources[number] = value
+		}
+
+		if !discoverConfig {
+			return nil
 		}
 
 		matches := vendorConfigRef.FindStringSubmatch(strings.TrimSpace(line.Text))

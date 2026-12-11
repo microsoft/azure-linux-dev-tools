@@ -127,7 +127,7 @@ func (p *sourcePreparerImpl) generateVendorSource(
 		return ref, fmt.Errorf("reading vendor prep spec:\n%w", err)
 	}
 
-	plan, err := spec.PrepareVendorSource(data, ref.Filename)
+	plan, err := spec.PrepareVendorSource(data, ref.Filename, ref.Origin.ConfigFile == "")
 	if err != nil {
 		return ref, fmt.Errorf("planning private vendor prep:\n%w", err)
 	}
