@@ -105,11 +105,70 @@ const (
 //go:embed requirements.txt
 var tmtRequirements []byte
 
-const testcloudPluginTemplate = `import tmt.steps.provision.testcloud as testcloud
+const testcloudPluginTemplate = `import re
+
+import tmt.steps.provision.testcloud as testcloud
 from tmt.guest import GuestSsh
-from tmt.utils import Command
+from tmt.utils import Command, ProvisionError
 
 testcloud.TESTCLOUD_WORKAROUNDS.extend(%s)
+
+# This per-guest hook runs after the instance is configured but before its
+# cloud-init seed is written. Do not put session-only rules in the global
+# workaround list, which is also used by system-mode guests.
+_azldev_original_prepare_ssh_key = testcloud.GuestTestcloud.prepare_ssh_key
+
+def _azldev_bind_readiness_to_loopback(network):
+	args = network.additional_qemu_args
+	for index, (option, value) in enumerate(zip(args, args[1:]), start=1):
+		if option != "-netdev":
+			continue
+		bound, count = re.subn(
+			r"(^|,)hostfwd=tcp::([0-9]+)-:10022(?=,|$)",
+			r"\1hostfwd=tcp:127.0.0.1:\2-:10022",
+			value,
+		)
+		if count == 1:
+			args[index] = bound
+			return
+	raise ProvisionError("Cannot bind the testcloud readiness forward to host loopback.")
+
+def _azldev_prepare_ssh_key(self, *args, **kwargs):
+	public_key = _azldev_original_prepare_ssh_key(self, *args, **kwargs)
+	if self._domain.coreos:
+		return public_key
+
+	# testcloud serializes commands with repr(), so literal newlines would
+	# become backslash-n text in cloud-init's single-quoted YAML strings.
+	firewall_setup = (
+		'set -eu; '
+		'if ! command -v firewall-cmd >/dev/null 2>&1; then '
+		'echo "azldev: firewall-cmd is absent; skipping guest firewall setup" >&2; '
+		'exit 0; fi; '
+		'if firewall_state=$(firewall-cmd --state 2>&1); then :; else '
+		'status=$?; '
+		'if [ "$status" -eq 252 ]; then '
+		'echo "azldev: firewalld is inactive; skipping guest firewall setup" >&2; '
+		'exit 0; fi; '
+		'echo "azldev: failed to query guest firewalld: $firewall_state" >&2; '
+		'exit "$status"; fi; '
+	)
+	rules = ["firewall-cmd --add-service=ssh"]
+	if self.connection == "session":
+		# testcloud 0.13.0 probes guest HTTP port 10022 before checking SSH.
+		_azldev_bind_readiness_to_loopback(self._domain.network_configuration)
+		# Save the rule first so a failed permanent update does not open the runtime port.
+		rules.extend([
+			"firewall-cmd --permanent --add-port=10022/tcp",
+			"firewall-cmd --add-port=10022/tcp",
+		])
+	self._instance.workarounds.add(
+		firewall_setup + " && ".join(rules)
+		+ ' || { echo "azldev: failed to configure guest firewalld" >&2; exit 1; }'
+	)
+	return public_key
+
+testcloud.GuestTestcloud.prepare_ssh_key = _azldev_prepare_ssh_key
 
 # TMT pulls each finish task's data over the unprivileged SSH connection
 # immediately after that task finishes. An appended finish task is therefore
@@ -1151,13 +1210,12 @@ func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string
 
 // writeTestcloudPlugin installs a tiny TMT plugin which adds a cloud-init
 // workaround before testcloud's readiness check. Azure Linux VM images can run
-// firewalld with no default allowance for testcloud's SSH endpoint.
+// firewalld with no default allowance for SSH or session-mode HTTP readiness.
 func writeTestcloudPlugin(env *azldev.Env, testDir string) (string, error) {
 	workarounds := []string{
 		// Fedora Podman plans use this standard test account for linger and
 		// rootless-container setup. Azure Linux cloud images do not ship it.
 		"id -u fedora >/dev/null 2>&1 || useradd --create-home --groups wheel fedora",
-		"firewall-cmd --add-service=ssh || :",
 	}
 
 	encodedWorkarounds, err := json.Marshal(workarounds)
