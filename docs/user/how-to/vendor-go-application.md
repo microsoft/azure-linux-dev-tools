@@ -32,7 +32,9 @@ Source. Use the same literal name in the spec's vendor Source, adding an overlay
 if needed. RPM macros in that Source are rejected because release and history
 processing can change their expansion after generation. During private
 prep azldev can omit a single unconditional `tar -xf %{S:N}` (or
-`tar -xf %{SOURCEN}`) and its matching Source. Ambiguous layouts require a prep
+`tar -xf %{SOURCEN}`) and its matching Source. If `%prep` extracts the vendor
+archive by its literal `%{_sourcedir}/filename` path, use a spec overlay to
+replace that extraction with the numbered Source form. Ambiguous layouts require a prep
 overlay. Replacing an upstream manifest entry requires explicit replacement intent.
 Upstream lookaside fetching may still download the old vendor payload before
 regeneration; private prep never consumes it.

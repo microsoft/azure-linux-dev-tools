@@ -34,6 +34,26 @@ func TestPrepareVendorSource(t *testing.T) {
 	assert.Contains(t, string(plan.Spec), "sed -i s/old/new/ go.mod")
 }
 
+func TestPrepareVendorSourceChecksLiteralArchiveExtraction(t *testing.T) {
+	const filename = "app-1-vendor.tar.bz2"
+
+	for _, line := range []string{
+		"tar -xf %{_sourcedir}/" + filename,
+		`tar -xf "%{_sourcedir}/` + filename + `" # dependencies`,
+	} {
+		input := strings.Replace(vendorSpec(), "tar -xf %{S:5}", line, 1)
+		_, err := spec.PrepareVendorSource([]byte(input), filename, true)
+		require.ErrorContains(t, err, "use 'tar -xf %{SOURCE5}' in a spec overlay")
+	}
+
+	const unrelated = "tar -xf %{_sourcedir}/app-1-vendor.tar.bz2.extras"
+
+	input := strings.Replace(vendorSpec(), "tar -xf %{S:5}", unrelated+"\ntar -xf %{S:5}", 1)
+	plan, err := spec.PrepareVendorSource([]byte(input), filename, true)
+	require.NoError(t, err)
+	assert.Contains(t, string(plan.Spec), unrelated)
+}
+
 func TestPrepareVendorSourceRejectsAmbiguity(t *testing.T) {
 	for name, input := range map[string]string{
 		"missing prep":      strings.ReplaceAll(vendorSpec(), "%prep", "%check"),

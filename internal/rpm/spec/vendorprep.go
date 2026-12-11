@@ -4,6 +4,7 @@
 package spec
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -20,10 +21,11 @@ type VendorPrep struct {
 }
 
 var (
-	vendorExtraction = regexp.MustCompile(`^tar\s+-xf\s+%\{(?:S:|SOURCE)([0-9]+)\}\s*$`)
-	vendorConfigRef  = regexp.MustCompile(`^%go_vendor_license_\w+\s+-c\s+%\{(?:S:|SOURCE)([0-9]+)\}\s*$`)
-	secondarySetup   = regexp.MustCompile(`%(?:\{[!?]*)?(?:(?:auto)?setup|goprep)\b.*\s-[a-zA-Z]*[ab]`)
-	knownPrepMacro   = regexp.MustCompile(`^%(?:setup|autosetup|goprep|autopatch|patch[0-9]*)(?:\s|$)`)
+	vendorExtraction    = regexp.MustCompile(`^tar\s+-xf\s+%\{(?:S:|SOURCE)([0-9]+)\}\s*$`)
+	sourcedirExtraction = regexp.MustCompile(`^tar\s+-xf\s+["']?%\{_sourcedir\}/(.+?)["']?(?:\s+#.*)?$`)
+	vendorConfigRef     = regexp.MustCompile(`^%go_vendor_license_\w+\s+-c\s+%\{(?:S:|SOURCE)([0-9]+)\}\s*$`)
+	secondarySetup      = regexp.MustCompile(`%(?:\{[!?]*)?(?:(?:auto)?setup|goprep)\b.*\s-[a-zA-Z]*[ab]`)
+	knownPrepMacro      = regexp.MustCompile(`^%(?:setup|autosetup|goprep|autopatch|patch[0-9]*)(?:\s|$)`)
 )
 
 // PrepareVendorSource removes only the selected vendor input from private prep.
@@ -64,7 +66,7 @@ func PrepareVendorSource(data []byte, filename string, discoverConfig bool) (*Ve
 		return nil, err
 	}
 
-	if err := removeVendorInput(tree, number); err != nil {
+	if err := removeVendorInput(tree, number, filename); err != nil {
 		return nil, err
 	}
 
@@ -197,15 +199,24 @@ func vendorSourceWithFilename(sources map[string]string, filename string) (strin
 	return number, nil
 }
 
-func removeVendorInput(tree *specTree, number string) error {
+func removeVendorInput(tree *specTree, number, filename string) error {
 	return tree.VisitAllLines(func(section, pkg string, line *lineHandle) error {
 		tag, _, ok := parseTagLine(line.Text)
 		if number != "" && ok && section == "" && pkg == "" && strings.EqualFold(tag, "Source"+number) {
 			line.Remove()
 		}
 
-		match := vendorExtraction.FindStringSubmatch(strings.TrimSpace(line.Text))
-		if section == "%prep" && len(match) != 0 && match[1] == number {
+		if section != "%prep" {
+			return nil
+		}
+
+		text := strings.TrimSpace(line.Text)
+		if match := sourcedirExtraction.FindStringSubmatch(text); match != nil && match[1] == filename {
+			return fmt.Errorf("direct extraction of vendor archive %#q; use 'tar -xf %%{SOURCE%s}' in a spec overlay",
+				filename, cmp.Or(number, "N"))
+		}
+
+		if match := vendorExtraction.FindStringSubmatch(text); match != nil && match[1] == number {
 			line.Remove()
 		}
 
