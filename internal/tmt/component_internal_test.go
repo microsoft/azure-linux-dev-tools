@@ -23,6 +23,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 const testRenderedSpecDir = "/project/specs/u/util-linux"
@@ -1190,7 +1191,7 @@ func TestWriteTestcloudPluginRepairsPermissionsBeforePull(t *testing.T) {
 	require.NoError(t, err)
 
 	pluginText := string(plugin)
-	assert.True(t, strings.HasPrefix(pluginText, "import tmt.steps.provision.testcloud as testcloud\n"))
+	assert.Contains(t, pluginText, "\nimport tmt.steps.provision.testcloud as testcloud\n")
 	assert.Contains(t, pluginText, "\nfrom tmt.guest import GuestSsh\n")
 	assert.Contains(t, pluginText, "_azldev_original_pull = GuestSsh.pull")
 	assert.Contains(t, pluginText, "GuestSsh.pull = _azldev_pull")
@@ -1198,7 +1199,65 @@ func TestWriteTestcloudPluginRepairsPermissionsBeforePull(t *testing.T) {
 		strings.Index(pluginText, "Command(\"sudo\", \"chmod\", \"-R\", \"a+rX\", path)"),
 		strings.Index(pluginText, "return _azldev_original_pull("),
 	)
-	// System libvirt connection: SSH only
-	assert.Contains(t, pluginText, "firewall-cmd --add-service=ssh || :")
-	assert.NotContains(t, pluginText, "firewall-cmd --add-port=10022/tcp || :")
+}
+
+func TestWriteTestcloudPluginConfiguresFirewallBeforeBoot(t *testing.T) {
+	testEnv := testutils.NewTestEnv(t)
+	pluginDir, err := writeTestcloudPlugin(testEnv.Env, "/project/test")
+	require.NoError(t, err)
+
+	plugin, err := fileutils.ReadFile(testEnv.TestFS, filepath.Join(pluginDir, "azldev_testcloud.py"))
+	require.NoError(t, err)
+
+	pluginText := string(plugin)
+
+	assert.Contains(t, pluginText,
+		"testcloud.GuestTestcloud.prepare_ssh_key = _azldev_prepare_ssh_key")
+	assert.Contains(t, pluginText, "if self._domain.coreos:\n\t\treturn public_key")
+	assert.Contains(t, pluginText, `rules = ["firewall-cmd --add-service=ssh"]`)
+	sessionSetup := regexp.MustCompile(`(?s)if self\.connection == "session":\n(.*?)\n\tself\._instance`).
+		FindStringSubmatch(pluginText)
+	require.Len(t, sessionSetup, 2)
+	assert.Contains(t, sessionSetup[1], "_azldev_bind_readiness_to_loopback(self._domain.network_configuration)")
+
+	assert.Regexp(t, `"firewall-cmd --permanent --add-port=10022/tcp",\s+"firewall-cmd --add-port=10022/tcp"`,
+		sessionSetup[1], "the readiness rule must be saved before opening the runtime port")
+	assert.Equal(t, 1, strings.Count(pluginText, "--permanent"), "only the readiness rule should persist")
+	assert.Contains(t, pluginText, `hostfwd=tcp:127.0.0.1:\2-:10022`)
+	assert.Contains(t, pluginText, `raise ProvisionError("Cannot bind the testcloud readiness forward to host loopback.")`)
+	assert.Contains(t, pluginText, "self._instance.workarounds.add(")
+	assert.Contains(t, pluginText, "command -v firewall-cmd")
+	assert.Contains(t, pluginText, "firewall_state=$(firewall-cmd --state 2>&1)")
+	assert.Contains(t, pluginText, `if [ "$status" -eq 252 ]; then`)
+	assert.Contains(t, pluginText, `exit "$status"`)
+	assert.Contains(t, pluginText, "failed to configure guest firewalld")
+	assert.NotContains(t, pluginText, "firewall-cmd --add-service=ssh || :")
+}
+
+func TestTestcloudFirewallCloudInitRoundTrip(t *testing.T) {
+	// testcloud 0.13.0 emits Python repr() lists as YAML. Its single-quoted
+	// scalars preserve backslash escapes rather than decoding them.
+	setup := regexp.MustCompile(`(?s)firewall_setup = \(\n(.*?)\n\t\)`).
+		FindStringSubmatch(testcloudPluginTemplate)
+	require.Len(t, setup, 2, "firewall setup must use single-line shell fragments")
+
+	var script strings.Builder
+
+	for _, line := range strings.Split(setup[1], "\n") {
+		fragment := strings.TrimSpace(line)
+		require.True(t, strings.HasPrefix(fragment, "'") && strings.HasSuffix(fragment, "'"))
+		script.WriteString(fragment[1 : len(fragment)-1])
+	}
+
+	shell := script.String() + "firewall-cmd --add-service=ssh && firewall-cmd --permanent --add-port=10022/tcp && " +
+		"firewall-cmd --add-port=10022/tcp"
+	require.NotContains(t, shell, "'")
+	require.NotContains(t, shell, "\\")
+	require.NotContains(t, shell, "\n")
+
+	var commands [][]string
+
+	err := yaml.Unmarshal([]byte("- ['sh', '-c', '"+shell+"']\n"), &commands)
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"sh", "-c", shell}}, commands)
 }
