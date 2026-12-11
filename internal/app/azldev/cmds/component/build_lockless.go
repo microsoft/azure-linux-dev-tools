@@ -44,7 +44,7 @@ func buildLocklessComponent(
 		return results, err
 	}
 
-	if err := downloadDistGitSources(env, component, dir); err != nil {
+	if err := downloadDistGitSources(env, component, dir, options.MockConfigOpts); err != nil {
 		return results, err
 	}
 
@@ -73,7 +73,9 @@ func buildLocklessComponent(
 		options.NoCheck, options.LocalRepoWithPublishPath)
 }
 
-func downloadDistGitSources(env *azldev.Env, component components.Component, dir string) error {
+func downloadDistGitSources(
+	env *azldev.Env, component components.Component, dir string, mockOpts map[string]string,
+) error {
 	var manager sourceproviders.SourceManager
 
 	if len(component.GetConfig().SourceFiles) > 0 {
@@ -93,18 +95,40 @@ func downloadDistGitSources(env *azldev.Env, component components.Component, dir
 	}
 
 	lines, err := readDistGitSourcesManifest(env, dir)
-	if err != nil || lines == nil {
+	if err != nil {
 		return err
 	}
 
-	if manager != nil {
+	fetchInputs := func(exclude []string) error {
+		return downloadMissingDistGitInputs(env, component.GetName(), dir, lines, exclude)
+	}
+	if manager == nil {
+		err = fetchInputs(nil)
+	} else {
 		if err := restoreOverlaidArchives(env, manager, component, dir, lines); err != nil {
 			return err
 		}
+
+		preparer, prepErr := newSourcePreparer(env, manager, mockOpts)
+		if prepErr != nil {
+			return prepErr
+		}
+
+		err = preparer.PrepareCommittedSources(env, component, dir, lines, fetchInputs)
 	}
 
+	if err != nil {
+		return fmt.Errorf("acquiring committed dist-git inputs:\n%w", err)
+	}
+
+	return validateDistGitSources(env, component.GetName(), dir, lines)
+}
+
+func downloadMissingDistGitInputs(
+	env *azldev.Env, name, dir string, lines []fedorasource.SourcesFileLine, exclude []string,
+) error {
 	for _, line := range lines {
-		if line.Entry == nil {
+		if line.Entry == nil || slices.Contains(exclude, line.Entry.Filename) {
 			continue
 		}
 
@@ -115,16 +139,16 @@ func downloadDistGitSources(env *azldev.Env, component components.Component, dir
 
 		if !exists {
 			if err := downloadsources.DownloadSources(env, &downloadsources.DownloadSourcesOptions{
-				Directory: dir, ComponentName: component.GetName(),
+				Directory: dir, ComponentName: name, SkipFilenames: exclude,
 			}); err != nil {
 				return fmt.Errorf("downloading dist-git sources:\n%w", err)
 			}
 
-			break
+			return nil
 		}
 	}
 
-	return validateDistGitSources(env, component.GetName(), dir, lines)
+	return nil
 }
 
 // readDistGitSourcesManifest parses the committed 'sources' manifest, returning

@@ -24,6 +24,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders/fedorasource"
+	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/mock"
 	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/spec"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/dirdiff"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
@@ -56,6 +57,10 @@ type SourcePreparer interface {
 	// The component's sources are fetched once into a subdirectory of baseDir, then copied to a second
 	// subdirectory where overlays are applied in-place. The diff between the two subdirectories is returned.
 	DiffSources(ctx context.Context, component components.Component, baseDir string) (*dirdiff.DiffResult, error)
+
+	// PrepareCommittedSources acquires inputs and restores generated payloads from dist-git.
+	PrepareCommittedSources(ctx context.Context, component components.Component, dir string,
+		manifest []fedorasource.SourcesFileLine, fetchInputs func(exclude []string) error) error
 }
 
 // PreparerOption is a functional option for configuring a [SourcePreparer].
@@ -143,7 +148,7 @@ func WithSpecEditor(mode spec.EditorMode) PreparerOption {
 	return func(p *sourcePreparerImpl) { p.specEditor = mode }
 }
 
-// WithSkipLookaside returns a [PreparerOption] that skips all lookaside cache
+// WithSkipLookaside skips payload generation and all lookaside cache
 // downloads during source preparation. This includes both explicit source file
 // downloads ([SourceManager.FetchFiles]) and lookaside extraction during
 // component fetching ([FedoraSourceDownloader.ExtractSourcesFromRepo]).
@@ -246,6 +251,9 @@ type sourcePreparerImpl struct {
 	// skipLookaside, when true, skips all lookaside cache downloads during
 	// source preparation. Git-tracked files are still fetched.
 	skipLookaside bool
+
+	generationRunner func() (*mock.Runner, error)
+	vendorFetchOnly  bool
 
 	skipLocalSpecConfig bool
 
@@ -355,8 +363,11 @@ func (p *sourcePreparerImpl) PrepareSources(
 		}
 	}
 
+	declaredConfig := component.GetConfig()
+	vendor := !p.skipLookaside && declaredConfig.HasGoVendorSources()
+
 	// Fetch the component first (spec, sidecar files, and upstream source tarballs).
-	err := p.sourceManager.FetchComponent(ctx, component, outputDir, p.componentFetchOptions(applyOverlays)...)
+	err := p.sourceManager.FetchComponent(ctx, component, outputDir, p.componentFetchOptions(vendor, applyOverlays)...)
 	if err != nil {
 		return fmt.Errorf("failed to fetch sources for component %#q:\n%w",
 			component.GetName(), err)
@@ -377,23 +388,9 @@ func (p *sourcePreparerImpl) PrepareSources(
 		}
 	}
 
-	fingerprintConfig := component.GetConfig()
-
-	if applyOverlays {
-		repackedArchives, err := p.applyOverlaysToSources(component, outputDir, macros)
-		if err != nil {
-			return err
-		}
-
-		fingerprintConfig, err = p.updateSourcesFile(component, outputDir, repackedArchives)
-		if err != nil {
-			return fmt.Errorf("failed to update 'sources' file for component %#q:\n%w",
-				component.GetName(), err)
-		}
-	} else {
-		slog.Warn("Sources prepared without applying overlays;"+
-			" 'sources' file will not include entries from the 'source-files' configuration",
-			"component", component.GetName())
+	component, fingerprintConfig, err := p.prepareSourceArtifacts(ctx, component, outputDir, macros, applyOverlays, vendor)
+	if err != nil {
+		return err
 	}
 
 	if p.prepareOverlaidSources != nil {
@@ -410,16 +407,79 @@ func (p *sourcePreparerImpl) PrepareSources(
 		}
 	}
 
+	return p.removePrivateVendorHistory(outputDir, vendor)
+}
+
+func (p *sourcePreparerImpl) prepareSourceArtifacts(
+	ctx context.Context, component components.Component, outputDir string,
+	macros map[string]string, applyOverlays, vendor bool,
+) (components.Component, *projectconfig.ComponentConfig, error) {
+	var repackedArchives []string
+
+	if applyOverlays {
+		var err error
+
+		repackedArchives, err = p.applyOverlaysToSources(component, outputDir, macros)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	declared := component.GetConfig()
+
+	generate := vendor && !p.vendorFetchOnly
+	if generate {
+		var err error
+
+		component, err = p.prepareVendorSources(ctx, component, outputDir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("preparing Go vendor source:\n%w", err)
+		}
+	}
+
+	if !applyOverlays && !generate {
+		slog.Warn("Sources prepared without applying overlays;"+
+			" 'sources' file will not include entries from the 'source-files' configuration",
+			"component", component.GetName())
+
+		return component, component.GetConfig(), nil
+	}
+
+	refs := slices.Clone(component.GetConfig().SourceFiles)
+	if !applyOverlays {
+		// Only the generated vendor payload changed; keep the other upstream manifest entries verbatim.
+		refs = slices.DeleteFunc(refs, func(ref projectconfig.SourceFileReference) bool {
+			return ref.Origin.Type != projectconfig.OriginTypeGoVendor
+		})
+	}
+
+	if err := p.updateSourcesFile(component.GetName(), outputDir, repackedArchives, refs); err != nil {
+		return nil, nil, fmt.Errorf("failed to update 'sources' file for component %#q:\n%w",
+			component.GetName(), err)
+	}
+
+	return component, sourceFingerprintConfig(declared, refs), nil
+}
+
+func (p *sourcePreparerImpl) removePrivateVendorHistory(directory string, vendor bool) error {
+	if !vendor || p.withGitRepo || p.vendorFetchOnly || p.dryRunnable.DryRun() {
+		return nil
+	}
+
+	if err := p.fs.RemoveAll(filepath.Join(directory, ".git")); err != nil {
+		return fmt.Errorf("removing private vendor history:\n%w", err)
+	}
+
 	return nil
 }
 
-func (p *sourcePreparerImpl) componentFetchOptions(applyOverlays bool) []sourceproviders.FetchComponentOption {
+func (p *sourcePreparerImpl) componentFetchOptions(vendor, applyOverlays bool) []sourceproviders.FetchComponentOption {
 	var options []sourceproviders.FetchComponentOption
 	if p.withoutLockfile {
 		options = append(options, sourceproviders.WithSingleBranch())
 	}
 
-	if p.withGitRepo && (applyOverlays || p.skipSyntheticHistory) {
+	if vendor || (p.withGitRepo && (applyOverlays || p.skipSyntheticHistory)) {
 		options = append(options, sourceproviders.WithPreserveGitDir())
 	}
 
@@ -850,7 +910,10 @@ func (p *sourcePreparerImpl) DiffSources(
 	defer fileutils.RemoveAllAndUpdateErrorIfNil(p.fs, originalDir, &err)
 
 	// Prepare sources without applying overlays, to get the original tree.
-	if err := p.PrepareSources(ctx, component, originalDir, false /* applyOverlays */); err != nil {
+	fetcher := *p
+
+	fetcher.vendorFetchOnly = true
+	if err := fetcher.PrepareSources(ctx, component, originalDir, false /* applyOverlays */); err != nil {
 		return nil, err
 	}
 
@@ -876,6 +939,10 @@ func (p *sourcePreparerImpl) DiffSources(
 	macros := p.resolveMacros(ctx, component, overlaidDir, true)
 	if _, err := p.applyOverlaysToSources(component, overlaidDir, macros); err != nil {
 		return nil, fmt.Errorf("failed to apply overlays for component %#q:\n%w", component.GetName(), err)
+	}
+
+	if _, err := p.prepareVendorSources(ctx, component, overlaidDir); err != nil {
+		return nil, err
 	}
 
 	// Diff the original tree against the overlaid tree.
@@ -904,41 +971,38 @@ func (p *sourcePreparerImpl) DiffSources(
 // a matching upstream entry is also an error: the user expressed intent to replace something
 // that isn't there, which almost certainly indicates a stale config or filename typo.
 func (p *sourcePreparerImpl) updateSourcesFile(
-	component components.Component, outputDir string, modifiedArchives []string,
-) (*projectconfig.ComponentConfig, error) {
-	config := component.GetConfig()
-	sourceFiles := slices.Clone(config.SourceFiles)
-
+	componentName, outputDir string, modifiedArchives []string, sourceFiles []projectconfig.SourceFileReference,
+) error {
 	// modifiedArchives lists the archives that archive overlays actually repacked
 	// during this run; their 'sources' digests must be refreshed. The list is empty
 	// when no archive overlays ran, in dry-run mode, or when source downloads were
 	// skipped, so rehashing is correctly avoided in those cases.
 	if len(sourceFiles) == 0 && len(modifiedArchives) == 0 {
-		return config, nil
+		return nil
 	}
 
 	sourcesFilePath := filepath.Join(outputDir, fedorasource.SourcesFileName)
 
 	existingContent, err := p.readSourcesFileIfExists(sourcesFilePath)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	// Parse once, then rehash modified archives and merge source-files entries
 	// on the parsed representation — single parse, single write.
 	existingLines, err := fedorasource.ReadSourcesFile(existingContent)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse 'sources' file %#q:\n%w", sourcesFilePath, err)
+		return fmt.Errorf("failed to parse 'sources' file %#q:\n%w", sourcesFilePath, err)
 	}
 
 	// Rehash and validate archives modified by archive overlays.
 	if err := p.rehashModifiedEntries(existingLines, sourceFiles, outputDir, modifiedArchives); err != nil {
-		return nil, err
+		return err
 	}
 
-	mergedLines, err := p.buildSourceEntries(sourceFiles, existingLines, component.GetName(), outputDir)
+	mergedLines, err := p.buildSourceEntries(sourceFiles, existingLines, componentName, outputDir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	newContent := strings.Join(mergedLines, "\n") + "\n"
@@ -949,13 +1013,10 @@ func (p *sourcePreparerImpl) updateSourcesFile(
 		[]byte(newContent),
 		fileperms.PublicFile,
 	); err != nil {
-		return nil, fmt.Errorf("failed to write 'sources' file %#q:\n%w", sourcesFilePath, err)
+		return fmt.Errorf("failed to write 'sources' file %#q:\n%w", sourcesFilePath, err)
 	}
 
-	effectiveConfig := *config
-	effectiveConfig.SourceFiles = sourceFiles
-
-	return &effectiveConfig, nil
+	return nil
 }
 
 // rehashModifiedEntries updates the Raw and Entry fields of parsed 'sources' lines
@@ -1163,6 +1224,13 @@ func (p *sourcePreparerImpl) buildSourceEntries(
 	appendLines := make([]string, 0, len(sourceFiles))
 
 	for index := range sourceFiles {
+		if p.skipLookaside && sourceFiles[index].Origin.Type == projectconfig.OriginTypeGoVendor {
+			if sourceFiles[index].Hash == "" || sourceFiles[index].HashType == "" {
+				return nil, errors.New("skipping source payloads requires 'hash' and 'hash-type' for 'go-vendor'; " +
+					"run 'component prepare-sources' and pin the digest from its 'sources' file")
+			}
+		}
+
 		formatted, isReplacement, resolvedRef, err := p.processSourceRef(
 			sourceFiles[index], existingByName, componentName, outputDir)
 		if err != nil {
