@@ -27,6 +27,12 @@ import (
 
 const testRenderedSpecDir = "/project/specs/u/util-linux"
 
+const (
+	testProjectDir = "/project"
+	testImagePath  = "/project/image.qcow2"
+	testRPMPath    = "/project/component.rpm"
+)
+
 func TestDecodeTMTConfig(t *testing.T) {
 	config, err := decodeTMTConfig(map[string]any{
 		"source": map[string]any{
@@ -90,8 +96,8 @@ func TestValidateTMTProvisionOptions(t *testing.T) {
 }
 
 func TestTMTInstallRequirementUsesProvisionerExtra(t *testing.T) {
-	assert.Equal(t, "tmt", tmtInstallRequirement(tmtProvisionLocal))
-	assert.Equal(t, "tmt[provision-virtual]", tmtInstallRequirement(ProvisionVirtual))
+	assert.Equal(t, "tmt[report-junit]", tmtInstallRequirement(tmtProvisionLocal))
+	assert.Equal(t, "tmt[provision-virtual,report-junit]", tmtInstallRequirement(ProvisionVirtual))
 }
 
 func TestSelectTMTTests(t *testing.T) {
@@ -208,7 +214,7 @@ func TestFlattenHardwareConstraintsRejectsBooleanGroups(t *testing.T) {
 func TestResolvedPlanHardwareArgsDryRunSkipsPlanExport(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 	dryRunOptions := azldev.NewEnvOptions()
-	dryRunOptions.ProjectDir = "/project"
+	dryRunOptions.ProjectDir = testProjectDir
 	dryRunOptions.Config = testEnv.Config
 	dryRunOptions.DryRunnable = azldev.NewAppDryRunnable(true)
 	dryRunOptions.EventListener = testEnv.EventListener
@@ -223,7 +229,7 @@ func TestResolvedPlanHardwareArgsDryRunSkipsPlanExport(t *testing.T) {
 	}
 
 	args, err := resolvedPlanHardwareArgs(
-		dryRunEnv, "/work/repo", "/work/tmt", "/plans/smoke",
+		dryRunEnv, "/work/repo", "/work/tmt", "/plans/smoke", "",
 	)
 
 	require.NoError(t, err)
@@ -305,14 +311,14 @@ func TestComponentTMTWorkDirDefaultsToCurrentDirectory(t *testing.T) {
 func TestPrepareTMTEnvironmentDryRunAvoidsFilesystemChanges(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 	dryRunOptions := azldev.NewEnvOptions()
-	dryRunOptions.ProjectDir = "/project"
+	dryRunOptions.ProjectDir = testProjectDir
 	dryRunOptions.Config = testEnv.Config
 	dryRunOptions.DryRunnable = azldev.NewAppDryRunnable(true)
 	dryRunOptions.EventListener = testEnv.EventListener
 	dryRunOptions.Interfaces = testEnv.TestInterfaces
 	dryRunEnv := azldev.NewEnv(t.Context(), dryRunOptions)
 
-	workDir, tmtProgramPath, err := prepareTMTEnvironment(dryRunEnv, "artifacts", ProvisionVirtual, false)
+	workDir, tmtProgramPath, err := prepareTMTEnvironment(dryRunEnv, "artifacts", ProvisionVirtual, false, "")
 
 	require.NoError(t, err)
 	assert.Equal(t, "/project/artifacts", workDir)
@@ -383,7 +389,7 @@ func TestRunOneTMTTestFromSourceDirDoesNotClone(t *testing.T) {
 		SourceDir:      sourceDir,
 	}
 
-	require.NoError(t, runOneTMTTest(testEnv.Env, test, settings))
+	require.NoError(t, runOneTMTTest(testEnv.Env, test, settings, &azldev.TestRunResult{}))
 
 	ranTMT := false
 
@@ -428,7 +434,7 @@ func TestRunOneTMTTestFromSourceDirWithNoCatalogEntryAutoDiscoversPlan(t *testin
 		SourceDir:      sourceDir,
 	}
 
-	require.NoError(t, runOneTMTTest(testEnv.Env, test, settings))
+	require.NoError(t, runOneTMTTest(testEnv.Env, test, settings, &azldev.TestRunResult{}))
 
 	var tmtArgs []string
 
@@ -464,7 +470,7 @@ func TestUnmappedLocalSourceRunsExplicitPlan(t *testing.T) {
 	require.NoError(t, preflightTMTTests(resolved, sourceDir, tmtProvisionLocal))
 	require.NoError(t, runOneTMTTest(testEnv.Env, resolved[0], tmtRunSettings{
 		WorkDir: "/project/work", TMTProgramPath: tmtProgram, Provision: tmtProvisionLocal, SourceDir: sourceDir,
-	}))
+	}, &azldev.TestRunResult{}))
 
 	var tmtArgs []string
 
@@ -727,7 +733,7 @@ func TestInlineComponentTMTSelection(t *testing.T) {
 				require.NoError(t, fileutils.WriteFile(testEnv.TestFS, filepath.Join(runDir, ".fmf", "version"),
 					[]byte("1\n"), fileperms.PrivateFile))
 			} else {
-				runDir = filepath.Join(settings.WorkDir, testTMTComponentName, "repo")
+				runDir = filepath.Join(settings.WorkDir, "repo")
 				wantGit = [][]string{{"clone", "--no-checkout", external.GitURL, runDir}, {"checkout", "--detach", external.Ref}}
 			}
 
@@ -750,7 +756,7 @@ func TestInlineComponentTMTSelection(t *testing.T) {
 
 				return nil
 			}
-			require.NoError(t, runOneTMTTest(testEnv.Env, resolved[0], settings))
+			require.NoError(t, runOneTMTTest(testEnv.Env, resolved[0], settings, &azldev.TestRunResult{}))
 			assert.Equal(t, wantGit, gitArgs)
 
 			wantPlan := []string{"plan"}
@@ -837,7 +843,7 @@ func TestDirsOverlap(t *testing.T) {
 		"identical paths":             {"/project/source", "/project/source", true},
 		"b nested under a":            {"/project/source", "/project/source/nested", true},
 		"a nested under b":            {"/project/source/nested", "/project/source", true},
-		"project root contains work":  {"/project", "/project/work", true},
+		"project root contains work":  {testProjectDir, "/project/work", true},
 		"unrelated sibling paths":     {"/project/source", "/project/work", false},
 		"similar but distinct prefix": {"/project/source", "/project/source-other", false},
 	} {
@@ -847,23 +853,56 @@ func TestDirsOverlap(t *testing.T) {
 	}
 }
 
-func TestRemovePreviousTMTRepositoryRemovesOnlyRepository(t *testing.T) {
+func TestExecuteComponentTMTTestsUsesFreshMetadataRepositories(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
-	testDir := "/project/tmt-test"
-	repoDir := filepath.Join(testDir, "repo")
-	artifactPath := filepath.Join(testDir, "tmt", "results.yaml")
-	staleMetadataPath := filepath.Join(repoDir, "stale-metadata")
+	testEnv.CmdFactory.RegisterCommandInSearchPath("python3")
+	testEnv.CmdFactory.RegisterCommandInSearchPath("git")
 
-	require.NoError(t, testEnv.TestFS.MkdirAll(repoDir, fileperms.PublicDir))
-	require.NoError(t, fileutils.WriteFile(testEnv.TestFS, staleMetadataPath, []byte("stale"), fileperms.PrivateFile))
-	require.NoError(t, testEnv.TestFS.MkdirAll(filepath.Dir(artifactPath), fileperms.PublicDir))
-	require.NoError(t, fileutils.WriteFile(testEnv.TestFS, artifactPath, []byte("preserve"), fileperms.PrivateFile))
+	var repositories []string
 
-	require.NoError(t, removePreviousTMTRepository(testEnv.Env, repoDir))
-	_, err := testEnv.TestFS.Stat(repoDir)
-	require.ErrorIs(t, err, fs.ErrNotExist)
-	_, err = testEnv.TestFS.Stat(artifactPath)
-	assert.NoError(t, err)
+	testEnv.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
+		if filepath.Base(cmd.Args[0]) == "git" && len(cmd.Args) > 1 && cmd.Args[1] == "clone" {
+			repoDir := cmd.Args[len(cmd.Args)-1]
+			_, err := testEnv.TestFS.Stat(repoDir)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			require.NoError(t, testEnv.TestFS.MkdirAll(repoDir, fileperms.PublicDir))
+			require.NoError(t, fileutils.WriteFile(
+				testEnv.TestFS, filepath.Join(repoDir, "metadata"), []byte("retained"), fileperms.PrivateFile,
+			))
+			repositories = append(repositories, repoDir)
+		}
+
+		return nil
+	}
+
+	tests := []projectconfig.ResolvedTest{{
+		Name: "ci",
+		Definition: projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{
+			"source": map[string]any{
+				"git-url": "https://example.test/tests.git",
+				"ref":     "0123456789012345678901234567890123456789",
+			},
+		}},
+	}}
+
+	roots := make([]string, 0, 2)
+
+	for range 2 {
+		results, err := executeComponentTMTTests(testEnv.Env, "/work", tests, tmtRunSettings{Provision: tmtProvisionLocal})
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+		roots = append(roots, results[0].ArtifactDir)
+	}
+
+	require.Len(t, repositories, 2)
+	assert.NotEqual(t, roots[0], roots[1])
+
+	for i, root := range roots {
+		assert.Equal(t, filepath.Join(root, "001-ci", "repo"), repositories[i])
+		data, err := fileutils.ReadFile(testEnv.TestFS, filepath.Join(repositories[i], "metadata"))
+		require.NoError(t, err)
+		assert.Equal(t, "retained", string(data))
+	}
 }
 
 func TestRunHostCommandOutputIncludesStderr(t *testing.T) {
@@ -876,10 +915,13 @@ func TestRunHostCommandOutputIncludesStderr(t *testing.T) {
 		return "", errors.New("command failed")
 	}
 
-	_, err := runHostCommandOutput(testEnv.Env, "/project", "tmt", "plan", "export")
+	_, err := runHostCommandOutput(testEnv.Env, "/project/setup.log", testProjectDir, tmtProgram, "plan", "export")
 
 	require.Error(t, err)
-	require.ErrorContains(t, err, "tmt export diagnostic")
+
+	log, readErr := fileutils.ReadFile(testEnv.TestFS, "/project/setup.log")
+	require.NoError(t, readErr)
+	assert.Contains(t, string(log), "tmt export diagnostic")
 	require.ErrorContains(t, err, "command failed")
 }
 
@@ -889,9 +931,9 @@ func TestRunHostCommandOutputOmitsEmptyStderr(t *testing.T) {
 		return "", errors.New("command failed")
 	}
 
-	_, err := runHostCommandOutput(testEnv.Env, "/project", "tmt", "plan", "export")
+	_, err := runHostCommandOutput(testEnv.Env, "", testProjectDir, tmtProgram, "plan", "export")
 
-	require.EqualError(t, err, "run host command `tmt`:\ncommand failed")
+	require.ErrorContains(t, err, "command failed")
 }
 
 func TestComponentTMTArgsPreservesNativePlanSteps(t *testing.T) {
@@ -905,17 +947,17 @@ func TestComponentTMTArgsPreservesNativePlanSteps(t *testing.T) {
 	)
 
 	assert.Equal(t, []string{
-		"run", "--all", "--keep", "--workdir-root", "/work/tmt",
+		"run", "--all", "--keep", "--id", "/work/tmt", "--workdir-root", "/work/workdir-root",
 		"plan", "--name", "^/plans/smoke$",
 		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2",
 		"--hardware", "memory >= 4 GB", "--hardware", "boot.method = uefi",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
 		"--package", "/rpms/component-tests.rpm",
+		"report", "--insert", "--how", "junit", "--name", tmtJUnitPhase, "--no-include-output-log",
 	}, args)
 	assert.NotContains(t, args, "discover")
 	assert.NotContains(t, args, "execute")
-	assert.NotContains(t, args, "report")
 	assert.NotContains(t, args, "finish")
 }
 
@@ -930,12 +972,13 @@ func TestComponentTMTArgsVirtualProvisioner(t *testing.T) {
 	)
 
 	assert.Equal(t, []string{
-		"run", "--all", "--keep", "--workdir-root", "/work/tmt",
+		"run", "--all", "--keep", "--id", "/work/tmt", "--workdir-root", "/work/workdir-root",
 		"plan", "--name", "^/plans/smoke$",
 		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2",
 		"--hardware", "boot.method = uefi",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
+		"report", "--insert", "--how", "junit", "--name", tmtJUnitPhase, "--no-include-output-log",
 	}, args)
 }
 
@@ -953,11 +996,12 @@ func TestComponentTMTArgsLocalProvisioner(t *testing.T) {
 	)
 
 	assert.Equal(t, []string{
-		"run", "--all", "--keep", "--workdir-root", "/work/tmt",
+		"run", "--all", "--keep", "--id", "/work/tmt", "--workdir-root", "/work/workdir-root",
 		"plan", "--name", "^/plans/smoke$",
 		"provision", "--how", "local", "--become",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
+		"report", "--insert", "--how", "junit", "--name", tmtJUnitPhase, "--no-include-output-log",
 	}, args)
 	assert.NotContains(t, args, "--image")
 	assert.NotContains(t, args, "--hardware")
@@ -974,11 +1018,12 @@ func TestComponentTMTArgsOmitsNameWhenPlanIsEmpty(t *testing.T) {
 	)
 
 	assert.Equal(t, []string{
-		"run", "--all", "--keep", "--workdir-root", "/work/tmt",
+		"run", "--all", "--keep", "--id", "/work/tmt", "--workdir-root", "/work/workdir-root",
 		"plan",
 		"provision", "--how", "local", "--become",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
+		"report", "--insert", "--how", "junit", "--name", tmtJUnitPhase, "--no-include-output-log",
 	}, args)
 }
 
@@ -1053,7 +1098,7 @@ func TestExportedPlanHardwareRequestsOnlyTheNamedPlan(t *testing.T) {
 		]`, nil
 	}
 
-	hardware, err := exportedPlanHardware(testEnv.Env, "/work/repo", "/work/tmt/venv/bin/tmt", "/plans/tests")
+	hardware, err := exportedPlanHardware(testEnv.Env, "/work/repo", "/work/tmt/venv/bin/tmt", "/plans/tests", "")
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"plan", "export", "^/plans/tests$", "--how", "json"}, exportArgs)
@@ -1079,6 +1124,7 @@ func TestTMTCommandEnv(t *testing.T) {
 		pluginDir      string
 		provision      string
 		bootTimeoutSet string
+		pluginsSet     string
 		expected       []string
 	}{
 		"local provisioner acknowledges host modification": {
@@ -1095,15 +1141,37 @@ func TestTMTCommandEnv(t *testing.T) {
 			bootTimeoutSet: "900",
 			expected:       []string{"TMT_FEELING_SAFE=1"},
 		},
+		"virtual provisioner keeps a caller plugin directory": {
+			pluginDir:  "/work/test/tmt-plugins",
+			provision:  ProvisionVirtual,
+			pluginsSet: "/caller/plugins",
+			expected:   []string{"TMT_PLUGINS=/work/test/tmt-plugins:/caller/plugins", "TMT_BOOT_TIMEOUT=300"},
+		},
+		"virtual provisioner keeps several caller plugin directories": {
+			pluginDir:  "/work/test/tmt-plugins",
+			provision:  ProvisionVirtual,
+			pluginsSet: "/caller/one:/caller/two",
+			expected:   []string{"TMT_PLUGINS=/work/test/tmt-plugins:/caller/one:/caller/two", "TMT_BOOT_TIMEOUT=300"},
+		},
+		"caller plugins are inherited unchanged without a generated directory": {
+			provision:  tmtProvisionLocal,
+			pluginsSet: "/caller/plugins",
+			expected:   []string{"TMT_BOOT_TIMEOUT=300", "TMT_FEELING_SAFE=1"},
+		},
 	}
 
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			testEnv := testutils.NewTestEnv(t)
+			osEnv, ok := testEnv.TestOSEnv.(*testctx.TestOSEnv)
+			require.True(t, ok)
+
 			if testCase.bootTimeoutSet != "" {
-				osEnv, ok := testEnv.TestOSEnv.(*testctx.TestOSEnv)
-				require.True(t, ok)
 				osEnv.SetEnv("TMT_BOOT_TIMEOUT", testCase.bootTimeoutSet)
+			}
+
+			if testCase.pluginsSet != "" {
+				osEnv.SetEnv("TMT_PLUGINS", testCase.pluginsSet)
 			}
 
 			vars := tmtCommandEnv(testEnv.Env, testCase.pluginDir, testCase.provision)

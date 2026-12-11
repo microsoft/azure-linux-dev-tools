@@ -18,7 +18,19 @@ entries, or per-file overlay documents referenced by the component's `overlay-fi
 glob. They apply **in order** and are **non-atomic**: if one fails part-way, the
 overlays before it stay applied.
 
-1. Add or edit the overlay in the component config.
+Before adding a component-level `overlay-files` setting, inspect the component and
+its applicable project, distro, and component-group `default-component-config`.
+If it already inherits `overlay-files = ["overlays/*.overlay.toml"]`, add new
+matching files under the component's `overlays/` directory without changing its
+`.comp.toml`. An existing directory alone does not enable discovery; a matching
+pattern must be configured or inherited. Relative inherited patterns resolve from
+the concrete component config's directory, or the matched spec's directory for
+spec-discovered components. An explicit list replaces inherited patterns rather
+than extending them; `overlay-files = []` disables them. Set a component-level
+list only when no applicable pattern exists or a different list is needed.
+
+1. Add or edit the overlay file (preferred for new work), or an inline overlay in
+   the component config.
 2. Re-render and inspect the result:
 
    ```sh

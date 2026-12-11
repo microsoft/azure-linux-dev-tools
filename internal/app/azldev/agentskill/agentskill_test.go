@@ -185,6 +185,17 @@ func TestMockSkillDocumentsBootstrapCleanup(t *testing.T) {
 	assert.Contains(t, doc, "matching unique bootstrap directory")
 }
 
+func TestBuildComponentSkillDocumentsTMTArtifactsInBothModes(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-build-component", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "-O json")
+		assert.Contains(t, doc, "relative JUnit paths")
+		assert.Contains(t, doc, "early failures may have logs but no JUnit")
+		assert.Contains(t, doc, "disposable Azure Linux 4 test container")
+	}
+}
+
 func TestComponentTomlSkillDocumentsRPMDevBumpspecPreview(t *testing.T) {
 	doc, err := agentskill.SkillDocument("azldev-comp-toml", testParams())
 	require.NoError(t, err)
@@ -380,6 +391,63 @@ func TestSkillsDocumentLocklessRender(t *testing.T) {
 	assert.Contains(t, doc, `azldev comp render -p <name> --commit-message "Describe the component changes"`)
 	assert.Contains(t, doc, "Temporary NEVR validation may run host")
 	assert.Contains(t, doc, "`rpmautospec process-distgit` against extracted history, without changing rendered output.")
+}
+
+func TestSkillsDocumentInheritedOverlayDiscovery(t *testing.T) {
+	testCases := []struct {
+		skillName string
+		expected  []string
+	}{
+		{
+			skillName: "azldev-comp-toml",
+			expected: []string{
+				"Do not repeat `overlay-files = [\"overlays/*.overlay.toml\"]` in a component that " +
+					"already inherits that pattern from `default-component-config`.",
+				"Add matching files to its `overlays/` directory instead.",
+			},
+		},
+		{
+			skillName: "azldev-overlays",
+			expected: []string{
+				"If it already inherits `overlay-files = [\"overlays/*.overlay.toml\"]`, add new " +
+					"matching files under the component's `overlays/` directory without changing its `.comp.toml`.",
+				"An explicit list replaces inherited patterns rather than extending them",
+				"`overlay-files = []` disables them.",
+			},
+		},
+		{
+			skillName: "azldev-overlay-metadata",
+			expected: []string{
+				"Reuse the component's existing overlay discovery patterns.",
+				"If defaults already cover `overlays/*.overlay.toml`, add the file there without adding a redundant " +
+					"`overlay-files` declaration to the component TOML.",
+			},
+		},
+	}
+
+	for _, mode := range []struct {
+		name            string
+		withoutLockfile bool
+	}{
+		{name: "default"},
+		{name: "without-lockfile", withoutLockfile: true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			catalog := agentskill.NewCatalog(mode.withoutLockfile)
+
+			for _, testCase := range testCases {
+				t.Run(testCase.skillName, func(t *testing.T) {
+					doc, err := catalog.SkillDocument(testCase.skillName, testParams())
+					require.NoError(t, err)
+
+					doc = strings.Join(strings.Fields(doc), " ")
+					for _, expected := range testCase.expected {
+						assert.Contains(t, doc, expected)
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestOverlaysSkillDocumentsLocklessFinalization(t *testing.T) {
