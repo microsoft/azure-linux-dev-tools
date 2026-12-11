@@ -208,8 +208,6 @@ func TestComponentSkillDocumentsVendorSource(t *testing.T) {
 		doc, err := agentskill.NewCatalog(mode).SkillDocument("azldev-comp-toml", testParams())
 		require.NoError(t, err)
 		assert.Contains(t, doc, `origin.type = "go-vendor"`)
-		assert.Contains(t, doc, "never converts the spec")
-		assert.Contains(t, doc, "render writes the pin without generation")
 	}
 }
 

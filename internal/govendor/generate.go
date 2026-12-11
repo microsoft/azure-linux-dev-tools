@@ -34,22 +34,17 @@ type Request struct {
 	Packages                               []string
 }
 
-// Artifact is a host-owned copy of the generated tarball.
-type Artifact struct {
-	Name, Path string
-}
-
 const cleanupTimeout = 5 * time.Minute
 
-// Generate runs prep and native go-vendor-tools in a fresh mock root.
-func Generate(ctx context.Context, fs opctx.FS, base *mock.Runner, req Request) (Artifact, error) {
+// Generate runs prep and native go-vendor-tools in a fresh mock root and returns the host-owned tarball path.
+func Generate(ctx context.Context, fs opctx.FS, base *mock.Runner, req Request) (string, error) {
 	output, err := stage(fs, req)
 	if err != nil {
-		return Artifact{}, err
+		return "", err
 	}
 
 	if err := execute(ctx, base, req, output); err != nil {
-		return Artifact{}, err
+		return "", err
 	}
 
 	return readArtifact(fs, req.WorkDir, output, req.Filename)
@@ -157,22 +152,21 @@ func execute(ctx context.Context, base *mock.Runner, req Request, output string)
 	return nil
 }
 
-func readArtifact(fs opctx.FS, workDir, output, name string) (Artifact, error) {
-	artifact := Artifact{Name: name}
+func readArtifact(fs opctx.FS, workDir, output, name string) (string, error) {
 	if err := fileutils.ValidateFilename(name); err != nil {
-		return artifact, fmt.Errorf("invalid vendor filename:\n%w", err)
+		return "", fmt.Errorf("invalid vendor filename:\n%w", err)
 	}
 
 	if strings.ContainsAny(name, "%\r\n") || !archiveFilename(name) {
-		return artifact, fmt.Errorf("unsupported vendor filename %#q", name)
+		return "", fmt.Errorf("unsupported vendor filename %#q", name)
 	}
 
-	artifact.Path = filepath.Join(workDir, artifact.Name)
-	if err := collect(fs, filepath.Join(output, artifact.Name), artifact.Path); err != nil {
-		return artifact, err
+	path := filepath.Join(workDir, name)
+	if err := collect(fs, filepath.Join(output, name), path); err != nil {
+		return "", err
 	}
 
-	return artifact, nil
+	return path, nil
 }
 
 func generationCommand(req Request, arch string) ([]string, error) {

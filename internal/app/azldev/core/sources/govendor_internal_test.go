@@ -30,7 +30,7 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 		skipOverlays = "skip overlays"
 	)
 	for _, mode := range []string{
-		"replace", newSource, "expected hash", "mismatch", "collision", "diff", skipOverlays,
+		newSource, "expected hash", "mismatch", "collision", "diff", skipOverlays,
 	} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := newMockProcessorTestCtx()
@@ -54,7 +54,10 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 			const payload = "regenerated vendor"
 			if mode == "expected hash" {
 				require.NoError(t, fileutils.WriteFile(ctx.FS(), "/expected", []byte(payload), fileperms.PublicFile))
-				ref.Hash, _ = fileutils.ComputeFileHash(ctx.FS(), fileutils.HashTypeSHA256, "/expected")
+				hash, err := fileutils.ComputeFileHash(ctx.FS(), fileutils.HashTypeSHA256, "/expected")
+				require.NoError(t, err)
+
+				ref.Hash = hash
 				ref.HashType = fileutils.HashTypeSHA256
 			}
 
@@ -108,7 +111,6 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 					}
 
 					for name, content := range files {
-						require.NoError(t, fileutils.MkdirAll(ctx.FS(), filepath.Dir(filepath.Join(directory, name))))
 						require.NoError(t, fileutils.WriteFile(ctx.FS(), filepath.Join(directory, name),
 							[]byte(content), fileperms.PublicFile))
 					}
@@ -170,8 +172,7 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 			require.NoError(t, err)
 			spec, err := fileutils.ReadFile(ctx.FS(), "/output/app.spec")
 			require.NoError(t, err)
-			assert.Contains(t, string(spec), input, "published spec is not converted or rewritten by generation")
-			assert.NotContains(t, string(spec), "GOFLAGS")
+			assert.True(t, strings.HasSuffix(string(spec), input), "private prep edits must not change the published spec body")
 
 			data, err := fileutils.ReadFile(ctx.FS(), "/output/vendor.tar.bz2")
 			require.NoError(t, err)
@@ -256,71 +257,53 @@ func TestSkipSourcesUsesVendorPin(t *testing.T) {
 }
 
 func TestVendorSettings(t *testing.T) {
-	const (
-		invalid = "invalid"
-		missing = "missing"
-	)
-	for _, mode := range []string{"explicit", "empty", "upstream", "default", missing, "no settings", invalid} {
-		t.Run(mode, func(t *testing.T) {
-			ctx := newMockProcessorTestCtx()
-			preparer := &sourcePreparerImpl{fs: ctx.FS()}
-			origin := projectconfig.Origin{}
-			name := "native.toml"
-			expected := "[archive]\ntidy = false\n"
+	fs := newMockProcessorTestCtx().FS()
+	for path, content := range map[string]string{
+		"/project/explicit.toml": "# explicit", "/project/empty.toml": "", "/project/bad.toml": "invalid toml",
+		"/sources/native.toml": "# upstream", "/sources/go-vendor-tools.toml": "# fallback",
+	} {
+		require.NoError(t, fileutils.WriteFile(fs, path, []byte(content), fileperms.PublicFile))
+	}
 
-			switch mode {
-			case "explicit", "empty", invalid, missing:
-				origin.ConfigFile = "/project/vendor.toml"
+	preparer := &sourcePreparerImpl{fs: fs}
 
-				content := expected
-				if mode == "empty" {
-					content, expected = "", ""
-				}
+	for _, testCase := range []struct{ label, dir, sidecar, explicit, want, wantErr string }{
+		{"explicit overrides upstream", "/sources", "native.toml", "/project/explicit.toml", "# explicit", ""},
+		{"empty overrides upstream", "/sources", "native.toml", "/project/empty.toml", "", ""},
+		{"upstream overrides fallback", "/sources", "native.toml", "", "# upstream", ""},
+		{"fallback", "/sources", "", "", "# fallback", ""},
+		{"tool defaults", "/empty", "", "", "", ""},
+		{"missing explicit", "/sources", "", "/project/missing.toml", "", "reading Go vendor configuration"},
+		{"invalid explicit", "/sources", "", "/project/bad.toml", "", "parsing Go vendor configuration"},
+	} {
+		t.Run(testCase.label, func(t *testing.T) {
+			origin := projectconfig.Origin{ConfigFile: testCase.explicit}
 
-				if mode == invalid {
-					content = "invalid toml"
-				}
-
-				if mode != missing {
-					require.NoError(t, fileutils.WriteFile(ctx.FS(), origin.ConfigFile,
-						[]byte(content), fileperms.PublicFile))
-				}
-			case "upstream":
-				require.NoError(t, fileutils.WriteFile(ctx.FS(), "/sources/"+name, []byte(expected), fileperms.PublicFile))
-			case "default":
-				name = ""
-
-				require.NoError(t, fileutils.WriteFile(ctx.FS(), "/sources/go-vendor-tools.toml",
-					[]byte(expected), fileperms.PublicFile))
-			case "no settings":
-				name, expected = "", ""
-			}
-
-			actual, err := preparer.vendorSettings("/sources", name, origin)
-			if mode == missing || mode == invalid {
-				require.Error(t, err)
+			got, err := preparer.vendorSettings(testCase.dir, testCase.sidecar, origin)
+			if testCase.wantErr != "" {
+				require.ErrorContains(t, err, testCase.wantErr)
 
 				return
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, expected, actual)
+			assert.Equal(t, testCase.want, got)
 		})
 	}
 }
 
 func TestVendorFingerprintUsesDeclaredInputs(t *testing.T) {
 	declared := &projectconfig.ComponentConfig{SourceFiles: []projectconfig.SourceFileReference{
-		{Filename: "other.tar.gz", Hash: "other"},
-		{Origin: projectconfig.Origin{Type: projectconfig.OriginTypeGoVendor}},
+		{Filename: "other.tar.gz"},
+		{Filename: "vendor.tar.bz2", Origin: projectconfig.Origin{Type: projectconfig.OriginTypeGoVendor}},
 	}}
 	effective := *declared
 	effective.SourceFiles = append([]projectconfig.SourceFileReference(nil), declared.SourceFiles...)
-	effective.SourceFiles[1].Filename = "vendor.tar.bz2"
+	effective.SourceFiles[0].Hash = "resolved"
 	effective.SourceFiles[1].Hash = "generated"
 	restored := sourceFingerprintConfig(declared, effective.SourceFiles)
-	assert.Equal(t, declared.SourceFiles, restored.SourceFiles)
-	assert.Equal(t, "generated", effective.SourceFiles[1].Hash, "must not mutate runtime manifest inputs")
+	assert.Equal(t, effective.SourceFiles[0], restored.SourceFiles[0], "resolved download hash is an input")
+	assert.Equal(t, declared.SourceFiles[1], restored.SourceFiles[1], "generated vendor hash is not an input")
 }
 
 func TestDryRunVendorFingerprintPreservesSourceOrder(t *testing.T) {

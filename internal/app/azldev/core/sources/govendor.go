@@ -201,13 +201,13 @@ func (p *sourcePreparerImpl) generateVendorSource(
 
 func (p *sourcePreparerImpl) publishVendorSource(
 	component components.Component, directory string, ref projectconfig.SourceFileReference,
-	artifact govendor.Artifact,
+	artifactPath string,
 ) (projectconfig.SourceFileReference, error) {
 	if ref.HashType == "" {
 		ref.HashType = fileutils.HashTypeSHA512
 	}
 
-	digest, err := fileutils.ComputeFileHash(p.fs, ref.HashType, artifact.Path)
+	digest, err := fileutils.ComputeFileHash(p.fs, ref.HashType, artifactPath)
 	if err != nil {
 		return ref, fmt.Errorf("hashing generated vendor archive:\n%w", err)
 	}
@@ -222,7 +222,7 @@ func (p *sourcePreparerImpl) publishVendorSource(
 		return ref, err
 	}
 
-	return ref, p.copyVendorArchive(directory, ref.Filename, artifact.Path)
+	return ref, p.copyVendorArchive(directory, ref.Filename, artifactPath)
 }
 
 func (p *sourcePreparerImpl) copyVendorArchive(directory, name, source string) error {

@@ -68,12 +68,25 @@ func TestGenerationFailureScrubsRoot(t *testing.T) {
 	}
 
 	assert.Equal(t, "/shared/base", base.ConfigOpts()["basedir"])
+
+	// A successful generation must not hide a failure to clean up its private root.
+	ctx.CmdFactory.RunAndGetOutputHandler = func(*exec.Cmd) (string, error) { return "", nil }
+	cleanupFailure := errors.New("scrub failed")
+	ctx.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
+		if strings.Contains(strings.Join(cmd.Args, " "), "--scrub all") {
+			return cleanupFailure
+		}
+
+		return nil
+	}
+	err = execute(ctx, base, Request{WorkDir: "/work", SpecName: "app.spec"}, "/output")
+	require.ErrorIs(t, err, cleanupFailure)
 }
 
 func TestReadArtifactRejectsInvalidOutputs(t *testing.T) {
 	for _, testCase := range []struct{ name, wantErr string }{
-		{"", "invalid vendor filename"},
 		{"../host", "invalid vendor filename"},
+		{"vendor.zip", "unsupported vendor filename"},
 		{"vendor.tar.bz2", "nonempty regular file"},
 	} {
 		t.Run(testCase.wantErr, func(t *testing.T) {

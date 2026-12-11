@@ -16,19 +16,15 @@ import (
 )
 
 func TestGoVendorOriginValidation(t *testing.T) {
-	for name, ref := range map[string]projectconfig.SourceFileReference{
-		"explicit": {Filename: "vendor.tar.bz2", Origin: projectconfig.Origin{
-			Type:       projectconfig.OriginTypeGoVendor,
-			ConfigFile: "vendor.toml", ModuleDir: "cmd/app", PrepPackages: []string{"patch"},
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			file := projectconfig.ConfigFile{Components: map[string]projectconfig.ComponentConfig{
-				"app": {SourceFiles: []projectconfig.SourceFileReference{ref}},
-			}}
-			require.NoError(t, file.Validate())
-		})
-	}
+	valid := projectconfig.ConfigFile{Components: map[string]projectconfig.ComponentConfig{
+		"app": {SourceFiles: []projectconfig.SourceFileReference{{
+			Filename: "vendor.tar.bz2", Origin: projectconfig.Origin{
+				Type: projectconfig.OriginTypeGoVendor, ConfigFile: "vendor.toml",
+				ModuleDir: "cmd/app", PrepPackages: []string{"patch"},
+			},
+		}}},
+	}}
+	require.NoError(t, valid.Validate())
 
 	missing := projectconfig.ConfigFile{Components: map[string]projectconfig.ComponentConfig{
 		"app": {SourceFiles: []projectconfig.SourceFileReference{
