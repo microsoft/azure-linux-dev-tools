@@ -628,7 +628,7 @@ func prepareComponentSources(
 	// WithSkipLookaside avoids expensive tarball downloads — only spec +
 	// sidecar files are needed for rendering.
 	preparerOpts := append(gitRepoPreparerOptionsForMode(env, distro, lockless),
-		sources.WithRenderManifest(),
+		sources.WithSkipLookaside(),
 		sources.WithUpstreamProvenance(sources.FedoraDistTag(distro.Ref.Name, distro.Version.ReleaseVer)),
 	)
 	hooks := &locklessRenderHooks{}
@@ -645,7 +645,7 @@ func prepareComponentSources(
 		preparerOpts = append(preparerOpts, sources.WithRPMDevBumpspec(env, env.WorkDir(), ""))
 	}
 
-	preparer, err := newSourcePreparer(sourceManager, env.FS(), env, env, append(
+	preparer, err := newSourcePreparer(env, sourceManager, nil, append(
 		preparerOpts,
 		sources.WithSpecEditor(specEditor),
 	)...)

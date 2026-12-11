@@ -484,7 +484,7 @@ See [Generate a Go vendor source archive](../../how-to/vendor-go-application.md)
 
 One Go vendor source is supported per component. Existing upstream manifest
 entries require `replace-upstream` and `replace-reason`. Generation runs
-after overlays during prepare, build, and diff. Render writes the configured
+after overlays during prepare, build, and diff. Render and `prepare-sources --skip-sources` write the configured
 `hash-type` and `hash` to `sources` without downloading or generating the archive.
 Maintainers own extraction, offline build settings, and licensing in the spec.
 

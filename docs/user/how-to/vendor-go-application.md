@@ -98,8 +98,10 @@ and its extraction removed. This avoids consuming the artifact being regenerated
 Upstream history is retained privately for rpmautospec, even with `--without-git`.
 The original published spec and native config remain untouched by the generator.
 
-Generation occurs after overlays, even with `--skip-sources` or `--skip-overlays`;
-the latter still skips overlays themselves. Module/source patches therefore feed
+Generation occurs after overlays. `prepare-sources --skip-sources` behaves like
+render: it writes the configured `hash` and `hash-type` without downloading
+payloads or running the generator. `--skip-overlays` alone still generates the
+archive, but from sources without the overlays. Module/source patches normally feed
 generation. Do not patch the old vendor archive using archive overlays: use native
 dependency overrides/hooks instead. Ensure prep does not apply the same module
 patch twice when rebuilding with the regenerated module files.

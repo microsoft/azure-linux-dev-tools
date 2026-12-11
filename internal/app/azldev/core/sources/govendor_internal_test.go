@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/components"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/components/components_testutils"
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders"
@@ -120,8 +121,11 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 
 				return "", nil
 			}
-			preparer, err := NewPreparer(manager, ctx.FS(), ctx, ctx,
-				WithGoVendorRunner(mock.NewRunner(ctx, "/mock.cfg").WithBaseDir("/project/build/vendor")), WithSkipLookaside())
+			preparer, err := NewPreparer(manager, ctx.FS(), ctx, ctx, func(p *sourcePreparerImpl) {
+				p.generationRunner = func() (*mock.Runner, error) {
+					return mock.NewRunner(ctx, "/mock.cfg").WithBaseDir("/project/build/vendor"), nil
+				}
+			})
 			require.NoError(t, err)
 
 			if mode == "diff" {
@@ -175,7 +179,7 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 	}
 }
 
-func TestRenderVendorPin(t *testing.T) {
+func TestSkipSourcesUsesVendorPin(t *testing.T) {
 	ctx := newMockProcessorTestCtx()
 	comp := components_testutils.NewMockComponent(gomock.NewController(t))
 	comp.EXPECT().GetName().AnyTimes().Return("app")
@@ -186,32 +190,46 @@ func TestRenderVendorPin(t *testing.T) {
 	config := &projectconfig.ComponentConfig{SourceFiles: []projectconfig.SourceFileReference{ref}}
 	comp.EXPECT().GetConfig().AnyTimes().Return(config)
 
-	preparer := sourcePreparerImpl{fs: ctx.FS()}
-	WithRenderManifest()(&preparer)
-	require.False(t, preparer.needsVendorInputs(config))
-	require.True(t, preparer.skipLookaside)
+	manager := sourceproviders_test.NewMockSourceManager(gomock.NewController(t))
+	manager.EXPECT().FetchComponent(gomock.Any(), comp, "/staged", gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, _ components.Component, _ string, opts ...sourceproviders.FetchComponentOption) error {
+			var fetch sourceproviders.FetchComponentOptions
+			for _, opt := range opts {
+				opt(&fetch)
+			}
 
-	_, err := preparer.updateSourcesFile(comp, "/staged", nil)
+			require.True(t, fetch.SkipLookaside)
+
+			return nil
+		})
+	preparer, err := NewPreparer(manager, ctx.FS(), ctx, ctx, WithSkipLookaside())
+	require.NoError(t, err)
+	require.NoError(t, fileutils.WriteFile(ctx.FS(), "/staged/app.spec",
+		[]byte("Name: app\nSource7: app-2-vendor.tar.gz\n%prep\ntar -xf %{S:7}\n"), fileperms.PublicFile))
+
+	err = preparer.PrepareSources(ctx, comp, "/staged", true)
 	require.ErrorContains(t, err, "run 'component prepare-sources'")
 
 	pin := strings.Repeat("b", 128)
 	config.SourceFiles[0].HashType, config.SourceFiles[0].Hash = fileutils.HashTypeSHA512, pin
-	require.NoError(t, fileutils.WriteFile(ctx.FS(), "/staged/app.spec",
-		[]byte("Name: app\nSource7: %{name}-%{version}-vendor.tar.gz\n%prep\ntar -xf %{S:7}\n"), fileperms.PublicFile))
 	entry := fedorasource.FormatSourcesEntry("app-2-vendor.tar.gz", fileutils.HashTypeSHA512, strings.Repeat("a", 128))
 	require.NoError(t, fileutils.WriteFile(ctx.FS(), "/staged/sources", []byte(entry+"\n"), fileperms.PublicFile))
 
-	_, err = preparer.updateSourcesFile(comp, "/staged", nil)
+	err = preparer.PrepareSources(ctx, comp, "/staged", true)
 	require.ErrorContains(t, err, "conflicts")
 
 	config.SourceFiles[0].ReplaceUpstream, config.SourceFiles[0].ReplaceReason = true, "regenerate dependencies"
-	_, err = preparer.updateSourcesFile(comp, "/staged", nil)
+	err = preparer.PrepareSources(ctx, comp, "/staged", true)
 	require.NoError(t, err)
 	manifest, err := fileutils.ReadFile(ctx.FS(), "/staged/sources")
 	require.NoError(t, err)
 
 	want := fedorasource.FormatSourcesEntry("app-2-vendor.tar.gz", fileutils.HashTypeSHA512, pin)
 	assert.Equal(t, want+"\n", string(manifest))
+
+	exists, err := fileutils.Exists(ctx.FS(), "/staged/"+ref.Filename)
+	require.NoError(t, err)
+	assert.False(t, exists)
 }
 
 func TestVendorSettings(t *testing.T) {

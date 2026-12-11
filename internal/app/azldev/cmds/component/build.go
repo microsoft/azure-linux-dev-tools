@@ -390,8 +390,8 @@ func buildComponent(
 		sources.WithSpecEditor(options.specEditorMode()),
 	)
 
-	sourcePreparer, err := newComponentSourcePreparer(
-		env, component, sourceManager, options.MockConfigOpts, preparerOpts...)
+	sourcePreparer, err := newSourcePreparer(
+		env, sourceManager, options.MockConfigOpts, preparerOpts...)
 	if err != nil {
 		return ComponentBuildResults{},
 			fmt.Errorf("failed to create source preparer for component %q:\n%w", component.GetName(), err)

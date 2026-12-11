@@ -57,6 +57,10 @@ type SourcePreparer interface {
 	// The component's sources are fetched once into a subdirectory of baseDir, then copied to a second
 	// subdirectory where overlays are applied in-place. The diff between the two subdirectories is returned.
 	DiffSources(ctx context.Context, component components.Component, baseDir string) (*dirdiff.DiffResult, error)
+
+	// PrepareCommittedSources acquires inputs and restores generated payloads from dist-git.
+	PrepareCommittedSources(ctx context.Context, component components.Component, dir string,
+		manifest []fedorasource.SourcesFileLine, fetchInputs func(exclude []string) error) error
 }
 
 // PreparerOption is a functional option for configuring a [SourcePreparer].
@@ -144,7 +148,7 @@ func WithSpecEditor(mode spec.EditorMode) PreparerOption {
 	return func(p *sourcePreparerImpl) { p.specEditor = mode }
 }
 
-// WithSkipLookaside returns a [PreparerOption] that skips all lookaside cache
+// WithSkipLookaside skips payload generation and all lookaside cache
 // downloads during source preparation. This includes both explicit source file
 // downloads ([SourceManager.FetchFiles]) and lookaside extraction during
 // component fetching ([FedoraSourceDownloader.ExtractSourcesFromRepo]).
@@ -248,9 +252,8 @@ type sourcePreparerImpl struct {
 	// source preparation. Git-tracked files are still fetched.
 	skipLookaside bool
 
-	goVendorRunner  *mock.Runner
-	vendorFetchOnly bool
-	renderManifest  bool
+	generationRunner func() (*mock.Runner, error)
+	vendorFetchOnly  bool
 
 	skipLocalSpecConfig bool
 
@@ -361,8 +364,7 @@ func (p *sourcePreparerImpl) PrepareSources(
 	}
 
 	declaredConfig := component.GetConfig()
-	vendor := p.needsVendorInputs(declaredConfig)
-	p = p.withVendorDownloads(vendor)
+	vendor := !p.skipLookaside && declaredConfig.HasGoVendorSources()
 
 	// Fetch the component first (spec, sidecar files, and upstream source tarballs).
 	err := p.sourceManager.FetchComponent(ctx, component, outputDir, p.componentFetchOptions(vendor, applyOverlays)...)
@@ -449,17 +451,6 @@ func (p *sourcePreparerImpl) prepareSourceArtifacts(
 	}
 
 	return component, fingerprintConfig, nil
-}
-
-func (p *sourcePreparerImpl) withVendorDownloads(vendor bool) *sourcePreparerImpl {
-	if !vendor {
-		return p
-	}
-
-	effective := *p
-	effective.skipLookaside = false
-
-	return &effective
 }
 
 func (p *sourcePreparerImpl) generatesVendor(vendor bool) bool {
@@ -1235,9 +1226,9 @@ func (p *sourcePreparerImpl) buildSourceEntries(
 	appendLines := make([]string, 0, len(sourceFiles))
 
 	for index := range sourceFiles {
-		if p.renderManifest && sourceFiles[index].Origin.Type == projectconfig.OriginTypeGoVendor {
+		if p.skipLookaside && sourceFiles[index].Origin.Type == projectconfig.OriginTypeGoVendor {
 			if sourceFiles[index].Hash == "" || sourceFiles[index].HashType == "" {
-				return nil, errors.New("render requires 'hash' and 'hash-type' for 'go-vendor'; " +
+				return nil, errors.New("skipping source payloads requires 'hash' and 'hash-type' for 'go-vendor'; " +
 					"run 'component prepare-sources' and pin the digest from its 'sources' file")
 			}
 		}

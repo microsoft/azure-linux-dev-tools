@@ -100,8 +100,7 @@ Use 'azldev component dist-git-repo' to extract committed rendered history.`,
 	cmd.Flags().BoolVar(&options.AllowNoHashes, "allow-no-hashes", false,
 		"compute missing hashes by downloading source files from their origin")
 	cmd.Flags().BoolVar(&options.SkipSources, "skip-sources", false,
-		"skip downloading fetched sources when preparing the package (useful to extract "+
-			"dist-git metadata when source files are not needed)")
+		"skip downloading or generating source payloads; use configured hashes for dist-git metadata")
 
 	return cmd
 }
@@ -166,7 +165,7 @@ func PrepareComponentSources(env *azldev.Env, options *PrepareSourcesOptions) er
 
 	preparerOpts := buildPreparerOptions(env, distro, options, component.GetName())
 
-	preparer, err := newComponentSourcePreparer(env, component, sourceManager, nil, append(
+	preparer, err := newSourcePreparer(env, sourceManager, nil, append(
 		preparerOpts,
 		sources.WithSpecEditor(options.specEditorMode()),
 	)...)

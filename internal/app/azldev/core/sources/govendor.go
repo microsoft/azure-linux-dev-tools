@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/components"
-	"github.com/microsoft/azure-linux-dev-tools/internal/global/opctx"
 	"github.com/microsoft/azure-linux-dev-tools/internal/govendor"
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/providers/sourceproviders/fedorasource"
@@ -23,32 +23,23 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 )
 
-// WithGoVendorRunner supplies the distro's isolated archive-generation environment.
-func WithGoVendorRunner(runner *mock.Runner) PreparerOption {
-	return func(p *sourcePreparerImpl) { p.goVendorRunner = runner }
-}
+// WithGenerationEnv resolves the project build distro only when a source needs generation.
+func WithGenerationEnv(env *azldev.Env, opts map[string]string) PreparerOption {
+	return func(p *sourcePreparerImpl) {
+		p.generationRunner = func() (*mock.Runner, error) {
+			_, distro, err := env.Distro()
+			if err != nil {
+				return nil, fmt.Errorf("resolving source generation distro:\n%w", err)
+			}
 
-// WithRenderManifest renders declared vendor pins without downloading sources or generating payloads.
-func WithRenderManifest() PreparerOption {
-	return func(p *sourcePreparerImpl) { p.skipLookaside, p.renderManifest = true, true }
-}
+			if distro.MockConfigPath == "" {
+				return nil, errors.New("source generation requires project distro 'mock-config'")
+			}
 
-func (p *sourcePreparerImpl) needsVendorInputs(config *projectconfig.ComponentConfig) bool {
-	return !p.renderManifest && config.HasGoVendorSources()
-}
-
-// RegenerateDistGitVendor generates a payload against an already-validated committed manifest entry.
-// It leaves the committed spec and manifest unchanged.
-func RegenerateDistGitVendor(
-	ctx opctx.Ctx, component components.Component, dir string, runner *mock.Runner, ref projectconfig.SourceFileReference,
-) error {
-	preparer := sourcePreparerImpl{fs: ctx.FS(), dryRunnable: ctx, goVendorRunner: runner}
-	// The manifest already contains the generated entry, even for a new Source.
-	ref.ReplaceUpstream = true
-	ref.ReplaceReason = "Restore the committed Go vendor payload"
-	_, err := preparer.generateVendorSource(ctx, component, dir, ref)
-
-	return err
+			return mock.NewRunner(env, distro.MockConfigPath).WithConfigOpts(opts).
+				WithBaseDir(filepath.Join(env.WorkDir(), "go-vendor")), nil
+		}
+	}
 }
 
 type vendorComponent struct {
@@ -57,6 +48,45 @@ type vendorComponent struct {
 }
 
 func (c vendorComponent) GetConfig() *projectconfig.ComponentConfig { return &c.config }
+
+func (p *sourcePreparerImpl) PrepareCommittedSources(
+	ctx context.Context, component components.Component, dir string, manifest []fedorasource.SourcesFileLine,
+	fetchInputs func(exclude []string) error,
+) error {
+	for _, ref := range component.GetConfig().SourceFiles {
+		if ref.Origin.Type != projectconfig.OriginTypeGoVendor {
+			continue
+		}
+
+		for _, line := range manifest {
+			entry := line.Entry
+			if entry == nil || entry.Filename != ref.Filename {
+				continue
+			}
+
+			if (ref.Hash != "" && !strings.EqualFold(ref.Hash, entry.Hash)) ||
+				(ref.HashType != "" && ref.HashType != entry.HashType) {
+				return fmt.Errorf("vendor source %#q differs from the committed 'sources' manifest; "+
+					"render and commit before building", ref.Filename)
+			}
+
+			if err := fetchInputs([]string{ref.Filename}); err != nil || p.dryRunnable.DryRun() {
+				return err
+			}
+
+			ref.Hash, ref.HashType = entry.Hash, entry.HashType
+			ref.ReplaceUpstream, ref.ReplaceReason = true, "Restore the committed Go vendor payload"
+			_, err := p.generateVendorSource(ctx, component, dir, ref)
+
+			return err
+		}
+
+		return fmt.Errorf("vendor source %#q missing from committed 'sources' manifest; "+
+			"render and commit before building", ref.Filename)
+	}
+
+	return fetchInputs(nil)
+}
 
 func vendorFingerprintConfig(
 	effective, declared *projectconfig.ComponentConfig,
@@ -81,7 +111,7 @@ func (p *sourcePreparerImpl) prepareVendorSources(
 	ctx context.Context, component components.Component, directory string,
 ) (components.Component, error) {
 	config := *component.GetConfig()
-	if !config.HasGoVendorSources() {
+	if p.skipLookaside || !config.HasGoVendorSources() {
 		return component, nil
 	}
 
@@ -92,10 +122,6 @@ func (p *sourcePreparerImpl) prepareVendorSources(
 		})
 
 		return vendorComponent{Component: component, config: config}, nil
-	}
-
-	if p.goVendorRunner == nil {
-		return nil, errors.New("'go-vendor' sources require a project distro with 'mock-config'")
 	}
 
 	for index, ref := range config.SourceFiles {
@@ -137,13 +163,22 @@ func (p *sourcePreparerImpl) generateVendorSource(
 		return ref, err
 	}
 
-	scratch, err := p.vendorScratchDir()
+	if p.generationRunner == nil {
+		return ref, errors.New("source generation environment not configured")
+	}
+
+	runner, err := p.generationRunner()
+	if err != nil {
+		return ref, err
+	}
+
+	scratch, err := p.vendorScratchDir(runner.BaseDir())
 	if err != nil {
 		return ref, fmt.Errorf("creating vendor scratch:\n%w", err)
 	}
 	defer fileutils.RemoveAllAndUpdateErrorIfNil(p.fs, scratch, &err)
 
-	artifact, err := govendor.Generate(ctx, p.fs, p.goVendorRunner, govendor.Request{
+	artifact, err := govendor.Generate(ctx, p.fs, runner, govendor.Request{
 		SourceDir: directory, WorkDir: scratch, Filename: ref.Filename, SpecName: filepath.Base(specPath),
 		PrepSpec: plan.Spec, Config: settings, ModuleDir: ref.Origin.ModuleDir, Packages: ref.Origin.PrepPackages,
 	})
@@ -208,17 +243,7 @@ func (p *sourcePreparerImpl) copyVendorArchive(directory, name, source string) e
 	return nil
 }
 
-func (p *sourcePreparerImpl) vendorScratchDir() (string, error) {
-	base := p.goVendorRunner.BaseDir()
-	if base == "" {
-		path, err := fileutils.MkdirTempInTempDir(p.fs, "azldev-vendor-")
-		if err != nil {
-			return "", fmt.Errorf("creating temporary vendor directory:\n%w", err)
-		}
-
-		return path, nil
-	}
-
+func (p *sourcePreparerImpl) vendorScratchDir(base string) (string, error) {
 	if err := fileutils.MkdirAll(p.fs, base); err != nil {
 		return "", fmt.Errorf("creating vendor work directory:\n%w", err)
 	}

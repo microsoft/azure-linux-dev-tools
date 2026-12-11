@@ -113,14 +113,14 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 			}
 
 			_, repo, _ := testNativeRepoWithCommits(t, []testRepoCommit{{files: map[string][]byte{"README": []byte("project")}}})
-			originalRepo, originalPreparer := openRenderRepo, newSourcePreparer
+			originalRepo, originalPreparer := openRenderRepo, constructSourcePreparer
 			openRenderRepo = func(_ *azldev.Env) (*git.Repo, string, error) {
 				return repo, renderTestProjectRoot, nil
 			}
 
 			t.Cleanup(func() {
 				openRenderRepo = originalRepo
-				newSourcePreparer = originalPreparer
+				constructSourcePreparer = originalPreparer
 			})
 
 			ctrl := gomock.NewController(t)
@@ -171,7 +171,7 @@ func TestLocklessPrepareSourcesPreparesDirectlyInOutput(t *testing.T) {
 					})
 			}
 
-			newSourcePreparer = func(
+			constructSourcePreparer = func(
 				_ sourceproviders.SourceManager, fs opctx.FS, events opctx.EventListener, dry opctx.DryRunnable,
 				options ...sources.PreparerOption,
 			) (sources.SourcePreparer, error) {
@@ -295,8 +295,8 @@ func TestLocklessPrepareSourcesRejectsNonemptyOutputWithoutForce(t *testing.T) {
 	require.NoError(t, fileutils.WriteFile(env.FS(), filepath.Join(output, "keep"),
 		[]byte("original output"), fileperms.PublicFile))
 
-	originalPreparer := newSourcePreparer
-	newSourcePreparer = func(
+	originalPreparer := constructSourcePreparer
+	constructSourcePreparer = func(
 		_ sourceproviders.SourceManager, _ opctx.FS, _ opctx.EventListener, _ opctx.DryRunnable,
 		_ ...sources.PreparerOption,
 	) (sources.SourcePreparer, error) {
@@ -305,7 +305,7 @@ func TestLocklessPrepareSourcesRejectsNonemptyOutputWithoutForce(t *testing.T) {
 		return nil, errors.New("unexpected source preparer construction")
 	}
 
-	t.Cleanup(func() { newSourcePreparer = originalPreparer })
+	t.Cleanup(func() { constructSourcePreparer = originalPreparer })
 
 	err := PrepareComponentSources(env.Env, &PrepareSourcesOptions{
 		ComponentFilter: components.ComponentFilter{ComponentNamePatterns: []string{"curl"}},
@@ -332,8 +332,8 @@ func TestLocklessPrepareSourcesDryRunPreservesForcedOutput(t *testing.T) {
 	require.NoError(t, fileutils.WriteFile(env.FS(), filepath.Join(output, "keep"),
 		[]byte("original output"), fileperms.PublicFile))
 
-	originalPreparer := newSourcePreparer
-	newSourcePreparer = func(
+	originalPreparer := constructSourcePreparer
+	constructSourcePreparer = func(
 		_ sourceproviders.SourceManager, _ opctx.FS, _ opctx.EventListener, _ opctx.DryRunnable,
 		_ ...sources.PreparerOption,
 	) (sources.SourcePreparer, error) {
@@ -342,7 +342,7 @@ func TestLocklessPrepareSourcesDryRunPreservesForcedOutput(t *testing.T) {
 		return nil, errors.New("unexpected source preparer construction")
 	}
 
-	t.Cleanup(func() { newSourcePreparer = originalPreparer })
+	t.Cleanup(func() { constructSourcePreparer = originalPreparer })
 
 	require.NoError(t, PrepareComponentSources(dryEnv, &PrepareSourcesOptions{
 		ComponentFilter: components.ComponentFilter{ComponentNamePatterns: []string{"curl"}},
@@ -361,14 +361,14 @@ func TestLocklessPrepareSourcesUsesWorkingInputs(t *testing.T) {
 	for _, inputDir := range []string{"", "draft"} {
 		t.Run("inputs/"+inputDir, func(t *testing.T) {
 			env, repo, hashes := locklessWorkingInputsFixture(t, inputDir)
-			originalRepo, originalPreparer := openRenderRepo, newSourcePreparer
+			originalRepo, originalPreparer := openRenderRepo, constructSourcePreparer
 			openRenderRepo = func(_ *azldev.Env) (*git.Repo, string, error) {
 				return repo, renderTestProjectRoot, nil
 			}
 
 			t.Cleanup(func() {
 				openRenderRepo = originalRepo
-				newSourcePreparer = originalPreparer
+				constructSourcePreparer = originalPreparer
 			})
 
 			var upstreamRanges []string
@@ -431,7 +431,7 @@ func TestLocklessPrepareSourcesUsesWorkingInputs(t *testing.T) {
 				})
 			manager.EXPECT().FetchFiles(gomock.Any(), gomock.Any(), "/external/output").Return(nil)
 
-			newSourcePreparer = func(
+			constructSourcePreparer = func(
 				_ sourceproviders.SourceManager, fs opctx.FS, events opctx.EventListener, dry opctx.DryRunnable,
 				options ...sources.PreparerOption,
 			) (sources.SourcePreparer, error) {
@@ -664,14 +664,14 @@ func runLocklessPrepareFlagFixture(
 
 	env.Config.Components["curl"] = config
 	_, repo, _ := testNativeRepoWithCommits(t, []testRepoCommit{{files: map[string][]byte{"README": []byte("project")}}})
-	originalRepo, originalPreparer := openRenderRepo, newSourcePreparer
+	originalRepo, originalPreparer := openRenderRepo, constructSourcePreparer
 	openRenderRepo = func(_ *azldev.Env) (*git.Repo, string, error) {
 		return repo, renderTestProjectRoot, nil
 	}
 
 	t.Cleanup(func() {
 		openRenderRepo = originalRepo
-		newSourcePreparer = originalPreparer
+		constructSourcePreparer = originalPreparer
 	})
 	manager := sourceproviders_test.NewMockSourceManager(gomock.NewController(t))
 	manager.EXPECT().FetchComponent(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
@@ -709,7 +709,7 @@ func runLocklessPrepareFlagFixture(
 		manager.EXPECT().FetchFiles(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(acquire)
 	}
 
-	newSourcePreparer = func(
+	constructSourcePreparer = func(
 		_ sourceproviders.SourceManager, fs opctx.FS, events opctx.EventListener, dry opctx.DryRunnable,
 		opts ...sources.PreparerOption,
 	) (sources.SourcePreparer, error) {

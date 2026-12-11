@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/cmds/downloadsources"
@@ -100,40 +99,36 @@ func downloadDistGitSources(
 		return err
 	}
 
-	vendor, err := committedVendorSource(component.GetConfig().SourceFiles, lines)
-	if err != nil || lines == nil {
-		return err
+	fetchInputs := func(exclude []string) error {
+		return downloadMissingDistGitInputs(env, component.GetName(), dir, lines, exclude)
 	}
-
-	if manager != nil {
+	if manager == nil {
+		err = fetchInputs(nil)
+	} else {
 		if err := restoreOverlaidArchives(env, manager, component, dir, lines); err != nil {
 			return err
 		}
-	}
 
-	if err := downloadMissingDistGitInputs(env, component.GetName(), dir, lines, vendor.Filename); err != nil {
-		return err
-	}
-
-	if vendor.Filename != "" && !env.DryRun() {
-		runner, err := newVendorRunner(env, mockOpts)
-		if err != nil {
-			return err
+		preparer, prepErr := newSourcePreparer(env, manager, mockOpts)
+		if prepErr != nil {
+			return prepErr
 		}
 
-		if err := sources.RegenerateDistGitVendor(env, component, dir, runner, vendor); err != nil {
-			return fmt.Errorf("regenerating committed Go vendor source:\n%w", err)
-		}
+		err = preparer.PrepareCommittedSources(env, component, dir, lines, fetchInputs)
+	}
+
+	if err != nil {
+		return fmt.Errorf("acquiring committed dist-git inputs:\n%w", err)
 	}
 
 	return validateDistGitSources(env, component.GetName(), dir, lines)
 }
 
 func downloadMissingDistGitInputs(
-	env *azldev.Env, name, dir string, lines []fedorasource.SourcesFileLine, vendorName string,
+	env *azldev.Env, name, dir string, lines []fedorasource.SourcesFileLine, exclude []string,
 ) error {
 	for _, line := range lines {
-		if line.Entry == nil || line.Entry.Filename == vendorName {
+		if line.Entry == nil || slices.Contains(exclude, line.Entry.Filename) {
 			continue
 		}
 
@@ -143,13 +138,8 @@ func downloadMissingDistGitInputs(
 		}
 
 		if !exists {
-			var skip []string
-			if vendorName != "" {
-				skip = []string{vendorName}
-			}
-
 			if err := downloadsources.DownloadSources(env, &downloadsources.DownloadSourcesOptions{
-				Directory: dir, ComponentName: name, SkipFilenames: skip,
+				Directory: dir, ComponentName: name, SkipFilenames: exclude,
 			}); err != nil {
 				return fmt.Errorf("downloading dist-git sources:\n%w", err)
 			}
@@ -159,38 +149,6 @@ func downloadMissingDistGitInputs(
 	}
 
 	return nil
-}
-
-func committedVendorSource(
-	refs []projectconfig.SourceFileReference, lines []fedorasource.SourcesFileLine,
-) (projectconfig.SourceFileReference, error) {
-	for _, ref := range refs {
-		if ref.Origin.Type != projectconfig.OriginTypeGoVendor {
-			continue
-		}
-
-		for _, line := range lines {
-			entry := line.Entry
-			if entry == nil || entry.Filename != ref.Filename {
-				continue
-			}
-
-			if (ref.Hash != "" && !strings.EqualFold(ref.Hash, entry.Hash)) ||
-				(ref.HashType != "" && ref.HashType != entry.HashType) {
-				return ref, fmt.Errorf("vendor source %#q differs from the committed 'sources' manifest; "+
-					"render and commit before building", ref.Filename)
-			}
-
-			ref.Hash, ref.HashType = entry.Hash, entry.HashType
-
-			return ref, nil
-		}
-
-		return ref, fmt.Errorf("vendor source %#q missing from committed 'sources' manifest; "+
-			"render and commit before building", ref.Filename)
-	}
-
-	return projectconfig.SourceFileReference{}, nil
 }
 
 // readDistGitSourcesManifest parses the committed 'sources' manifest, returning
