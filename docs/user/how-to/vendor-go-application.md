@@ -104,7 +104,8 @@ The original published spec and native config remain untouched by the generator.
 Generation occurs after overlays. `prepare-sources --skip-sources` behaves like
 render: it writes the configured `hash` and `hash-type` without downloading
 payloads or running the generator. `--skip-overlays` alone still generates the
-archive, but from sources without the overlays. Module/source patches normally feed
+archive, but from sources without the overlays. In that case only the vendor entry
+is merged into `sources`; other upstream entries retain their original digests. Module/source patches normally feed
 generation. Do not patch the old vendor archive using archive overlays: use native
 dependency overrides/hooks instead. Ensure prep does not apply the same module
 patch twice when rebuilding with the regenerated module files.

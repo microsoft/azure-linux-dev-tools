@@ -88,18 +88,28 @@ func (p *sourcePreparerImpl) PrepareCommittedSources(
 	return fetchInputs(nil)
 }
 
-func vendorFingerprintConfig(
-	effective, declared *projectconfig.ComponentConfig,
+func sourceFingerprintConfig(
+	declared *projectconfig.ComponentConfig, resolved []projectconfig.SourceFileReference,
 ) *projectconfig.ComponentConfig {
+	result := *declared
 	if !declared.HasGoVendorSources() {
-		return effective
+		result.SourceFiles = resolved
+
+		return &result
 	}
 
-	result := *effective
-	result.SourceFiles = slices.Clone(effective.SourceFiles)
-	// Generated hashes are outputs, not declared build inputs.
-	for index, ref := range declared.SourceFiles {
-		if ref.Origin.Type == projectconfig.OriginTypeGoVendor && index < len(result.SourceFiles) {
+	// Manifest entries can be a subset of the declaration. Only non-vendor
+	// resolved hashes are fingerprint inputs; generated vendor hashes are outputs.
+	byName := make(map[string]projectconfig.SourceFileReference, len(resolved))
+	for _, ref := range resolved {
+		if ref.Origin.Type != projectconfig.OriginTypeGoVendor {
+			byName[ref.Filename] = ref
+		}
+	}
+
+	result.SourceFiles = slices.Clone(declared.SourceFiles)
+	for index, declaredRef := range result.SourceFiles {
+		if ref, ok := byName[declaredRef.Filename]; ok {
 			result.SourceFiles[index] = ref
 		}
 	}

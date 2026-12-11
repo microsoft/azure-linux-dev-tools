@@ -400,8 +400,6 @@ func (p *sourcePreparerImpl) PrepareSources(
 	}
 
 	// Record the changes as synthetic git history when dist-git creation is enabled.
-	fingerprintConfig = vendorFingerprintConfig(fingerprintConfig, declaredConfig)
-
 	if p.withGitRepo {
 		if err := p.trySyntheticHistory(ctx, component, fingerprintConfig, outputDir); err != nil {
 			return fmt.Errorf("failed to generate synthetic history for component %#q:\n%w",
@@ -427,7 +425,10 @@ func (p *sourcePreparerImpl) prepareSourceArtifacts(
 		}
 	}
 
-	if p.generatesVendor(vendor) {
+	declared := component.GetConfig()
+
+	generate := vendor && !p.vendorFetchOnly
+	if generate {
 		var err error
 
 		component, err = p.prepareVendorSources(ctx, component, outputDir)
@@ -436,7 +437,7 @@ func (p *sourcePreparerImpl) prepareSourceArtifacts(
 		}
 	}
 
-	if !applyOverlays && !p.generatesVendor(vendor) {
+	if !applyOverlays && !generate {
 		slog.Warn("Sources prepared without applying overlays;"+
 			" 'sources' file will not include entries from the 'source-files' configuration",
 			"component", component.GetName())
@@ -444,17 +445,20 @@ func (p *sourcePreparerImpl) prepareSourceArtifacts(
 		return component, component.GetConfig(), nil
 	}
 
-	fingerprintConfig, err := p.updateSourcesFile(component, outputDir, repackedArchives)
-	if err != nil {
+	refs := slices.Clone(component.GetConfig().SourceFiles)
+	if !applyOverlays {
+		// Only the generated vendor payload changed; keep the other upstream manifest entries verbatim.
+		refs = slices.DeleteFunc(refs, func(ref projectconfig.SourceFileReference) bool {
+			return ref.Origin.Type != projectconfig.OriginTypeGoVendor
+		})
+	}
+
+	if err := p.updateSourcesFile(component.GetName(), outputDir, repackedArchives, refs); err != nil {
 		return nil, nil, fmt.Errorf("failed to update 'sources' file for component %#q:\n%w",
 			component.GetName(), err)
 	}
 
-	return component, fingerprintConfig, nil
-}
-
-func (p *sourcePreparerImpl) generatesVendor(vendor bool) bool {
-	return vendor && !p.vendorFetchOnly
+	return component, sourceFingerprintConfig(declared, refs), nil
 }
 
 func (p *sourcePreparerImpl) removePrivateVendorHistory(directory string, vendor bool) error {
@@ -967,41 +971,38 @@ func (p *sourcePreparerImpl) DiffSources(
 // a matching upstream entry is also an error: the user expressed intent to replace something
 // that isn't there, which almost certainly indicates a stale config or filename typo.
 func (p *sourcePreparerImpl) updateSourcesFile(
-	component components.Component, outputDir string, modifiedArchives []string,
-) (*projectconfig.ComponentConfig, error) {
-	config := component.GetConfig()
-	sourceFiles := slices.Clone(config.SourceFiles)
-
+	componentName, outputDir string, modifiedArchives []string, sourceFiles []projectconfig.SourceFileReference,
+) error {
 	// modifiedArchives lists the archives that archive overlays actually repacked
 	// during this run; their 'sources' digests must be refreshed. The list is empty
 	// when no archive overlays ran, in dry-run mode, or when source downloads were
 	// skipped, so rehashing is correctly avoided in those cases.
 	if len(sourceFiles) == 0 && len(modifiedArchives) == 0 {
-		return config, nil
+		return nil
 	}
 
 	sourcesFilePath := filepath.Join(outputDir, fedorasource.SourcesFileName)
 
 	existingContent, err := p.readSourcesFileIfExists(sourcesFilePath)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	// Parse once, then rehash modified archives and merge source-files entries
 	// on the parsed representation — single parse, single write.
 	existingLines, err := fedorasource.ReadSourcesFile(existingContent)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse 'sources' file %#q:\n%w", sourcesFilePath, err)
+		return fmt.Errorf("failed to parse 'sources' file %#q:\n%w", sourcesFilePath, err)
 	}
 
 	// Rehash and validate archives modified by archive overlays.
 	if err := p.rehashModifiedEntries(existingLines, sourceFiles, outputDir, modifiedArchives); err != nil {
-		return nil, err
+		return err
 	}
 
-	mergedLines, err := p.buildSourceEntries(sourceFiles, existingLines, component.GetName(), outputDir)
+	mergedLines, err := p.buildSourceEntries(sourceFiles, existingLines, componentName, outputDir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	newContent := strings.Join(mergedLines, "\n") + "\n"
@@ -1012,13 +1013,10 @@ func (p *sourcePreparerImpl) updateSourcesFile(
 		[]byte(newContent),
 		fileperms.PublicFile,
 	); err != nil {
-		return nil, fmt.Errorf("failed to write 'sources' file %#q:\n%w", sourcesFilePath, err)
+		return fmt.Errorf("failed to write 'sources' file %#q:\n%w", sourcesFilePath, err)
 	}
 
-	effectiveConfig := *config
-	effectiveConfig.SourceFiles = sourceFiles
-
-	return &effectiveConfig, nil
+	return nil
 }
 
 // rehashModifiedEntries updates the Raw and Entry fields of parsed 'sources' lines

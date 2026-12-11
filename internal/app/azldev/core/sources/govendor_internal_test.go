@@ -25,9 +25,12 @@ import (
 )
 
 func TestGoVendorSourcePreparation(t *testing.T) {
-	const newSource = "new"
+	const (
+		newSource    = "new"
+		skipOverlays = "skip overlays"
+	)
 	for _, mode := range []string{
-		"replace", newSource, "expected hash", "mismatch", "collision", "diff", "skip overlays",
+		"replace", newSource, "expected hash", "mismatch", "collision", "diff", skipOverlays,
 	} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := newMockProcessorTestCtx()
@@ -56,6 +59,17 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 			}
 
 			config := &projectconfig.ComponentConfig{SourceFiles: []projectconfig.SourceFileReference{ref}}
+
+			const upstreamArchive = "app.tar.gz"
+
+			upstreamEntry := fedorasource.FormatSourcesEntry(upstreamArchive, fileutils.HashTypeSHA256, strings.Repeat("c", 64))
+			if mode == skipOverlays {
+				config.SourceFiles = append(config.SourceFiles, projectconfig.SourceFileReference{
+					Filename: upstreamArchive, Hash: strings.Repeat("d", 64), HashType: fileutils.HashTypeSHA256,
+					Origin: projectconfig.Origin{Type: projectconfig.OriginTypeOverlay}, ReplaceUpstream: true,
+					ReplaceReason: "track the patched archive",
+				})
+			}
 
 			comp.EXPECT().GetName().AnyTimes().Return("app")
 			comp.EXPECT().GetConfig().AnyTimes().Return(config)
@@ -87,6 +101,10 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 						files["vendor.tar.bz2"] = "old vendor"
 						files["sources"] = fedorasource.FormatSourcesEntry("vendor.tar.bz2", fileutils.HashTypeSHA512,
 							strings.Repeat("a", 128)) + "\n"
+					}
+
+					if mode == skipOverlays {
+						files["sources"] = upstreamEntry + "\n" + files["sources"]
 					}
 
 					for name, content := range files {
@@ -138,7 +156,7 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 				return
 			}
 
-			err = preparer.PrepareSources(ctx, comp, "/output", mode != "skip overlays")
+			err = preparer.PrepareSources(ctx, comp, "/output", mode != skipOverlays)
 			if mode == "mismatch" || mode == "collision" {
 				require.Error(t, err)
 
@@ -170,6 +188,11 @@ func TestGoVendorSourcePreparation(t *testing.T) {
 			hash, err := fileutils.ComputeFileHash(ctx.FS(), algorithm, "/output/vendor.tar.bz2")
 			require.NoError(t, err)
 			assert.Contains(t, string(manifest), fedorasource.FormatSourcesEntry("vendor.tar.bz2", algorithm, hash))
+
+			if mode == skipOverlays {
+				assert.Equal(t, upstreamEntry+"\n"+fedorasource.FormatSourcesEntry(ref.Filename, algorithm, hash)+"\n",
+					string(manifest))
+			}
 
 			exists, err := fileutils.Exists(ctx.FS(), "/output/.git")
 			require.NoError(t, err)
@@ -295,7 +318,41 @@ func TestVendorFingerprintUsesDeclaredInputs(t *testing.T) {
 	effective.SourceFiles = append([]projectconfig.SourceFileReference(nil), declared.SourceFiles...)
 	effective.SourceFiles[1].Filename = "vendor.tar.bz2"
 	effective.SourceFiles[1].Hash = "generated"
-	restored := vendorFingerprintConfig(&effective, declared)
+	restored := sourceFingerprintConfig(declared, effective.SourceFiles)
 	assert.Equal(t, declared.SourceFiles, restored.SourceFiles)
 	assert.Equal(t, "generated", effective.SourceFiles[1].Hash, "must not mutate runtime manifest inputs")
+}
+
+func TestDryRunVendorFingerprintPreservesSourceOrder(t *testing.T) {
+	vendor := projectconfig.SourceFileReference{
+		Filename: "vendor.tar.bz2",
+		Origin:   projectconfig.Origin{Type: projectconfig.OriginTypeGoVendor},
+	}
+
+	download := projectconfig.SourceFileReference{
+		Filename: "other.tar.gz",
+		Hash:     strings.Repeat("a", 64), HashType: fileutils.HashTypeSHA256,
+		Origin: projectconfig.Origin{Type: projectconfig.OriginTypeURI},
+	}
+	for _, refs := range [][]projectconfig.SourceFileReference{{vendor, download}, {download, vendor}} {
+		t.Run(refs[0].Filename, func(t *testing.T) {
+			ctx := newMockProcessorTestCtx()
+			ctx.DryRunValue = true
+			comp := components_testutils.NewMockComponent(gomock.NewController(t))
+			comp.EXPECT().GetConfig().AnyTimes().Return(&projectconfig.ComponentConfig{SourceFiles: refs})
+			comp.EXPECT().GetName().AnyTimes().Return("app")
+			require.NoError(t, fileutils.WriteFile(ctx.FS(), "/out/app.spec", []byte("Name: app\n"), fileperms.PublicFile))
+			p := &sourcePreparerImpl{fs: ctx.FS(), dryRunnable: ctx, eventListener: ctx}
+
+			_, fingerprint, err := p.prepareSourceArtifacts(ctx, comp, "/out", nil, true, true)
+			require.NoError(t, err)
+			assert.Equal(t, refs, fingerprint.SourceFiles)
+
+			data, err := fileutils.ReadFile(ctx.FS(), "/out/sources")
+			require.NoError(t, err)
+
+			expected := fedorasource.FormatSourcesEntry(download.Filename, download.HashType, download.Hash)
+			assert.Equal(t, expected+"\n", string(data))
+		})
+	}
 }
