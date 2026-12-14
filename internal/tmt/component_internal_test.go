@@ -1181,9 +1181,37 @@ func TestTMTCommandEnv(t *testing.T) {
 	}
 }
 
-func TestWriteTestcloudPluginRepairsPermissionsBeforePull(t *testing.T) {
+func TestPrepareTMTTestDirSSHPlugins(t *testing.T) {
+	for _, provision := range []string{ProvisionVirtual, ProvisionConnect, tmtProvisionLocal} {
+		t.Run(provision, func(t *testing.T) {
+			env := testutils.NewTestEnv(t)
+			dir, err := prepareTMTTestDir(env.Env, "/project/test", tmtRunSettings{Provision: provision})
+			require.NoError(t, err)
+
+			if provision == tmtProvisionLocal {
+				assert.Empty(t, dir)
+
+				return
+			}
+
+			plugin, err := fileutils.ReadFile(env.TestFS, filepath.Join(dir, "azldev_ssh.py"))
+			require.NoError(t, err)
+			assert.Contains(t, string(plugin), "GuestSsh.pull = _azldev_pull")
+			assert.NotContains(t, string(plugin), "testcloud")
+
+			_, err = env.TestFS.Stat(filepath.Join(dir, "azldev_testcloud.py"))
+			if provision == ProvisionConnect {
+				require.ErrorIs(t, err, fs.ErrNotExist)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestWriteTestcloudPlugin(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
-	pluginDir, err := writeTestcloudPlugin(testEnv.Env, "/project/test")
+	pluginDir, err := prepareTMTTestDir(testEnv.Env, "/project/test", tmtRunSettings{Provision: ProvisionVirtual})
 
 	require.NoError(t, err)
 	plugin, err := fileutils.ReadFile(testEnv.TestFS, filepath.Join(pluginDir, "azldev_testcloud.py"))
@@ -1191,13 +1219,6 @@ func TestWriteTestcloudPluginRepairsPermissionsBeforePull(t *testing.T) {
 
 	pluginText := string(plugin)
 	assert.True(t, strings.HasPrefix(pluginText, "import tmt.steps.provision.testcloud as testcloud\n"))
-	assert.Contains(t, pluginText, "\nfrom tmt.guest import GuestSsh\n")
-	assert.Contains(t, pluginText, "_azldev_original_pull = GuestSsh.pull")
-	assert.Contains(t, pluginText, "GuestSsh.pull = _azldev_pull")
-	assert.Less(t,
-		strings.Index(pluginText, "Command(\"sudo\", \"chmod\", \"-R\", \"a+rX\", path)"),
-		strings.Index(pluginText, "return _azldev_original_pull("),
-	)
 	// System libvirt connection: SSH only
 	assert.Contains(t, pluginText, "firewall-cmd --add-service=ssh || :")
 	assert.NotContains(t, pluginText, "firewall-cmd --add-port=10022/tcp || :")

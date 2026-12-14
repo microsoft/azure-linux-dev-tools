@@ -118,22 +118,23 @@ const (
 var tmtRequirements []byte
 
 const testcloudPluginTemplate = `import tmt.steps.provision.testcloud as testcloud
-from tmt.guest import GuestSsh
-from tmt.utils import Command
 
 testcloud.TESTCLOUD_WORKAROUNDS.extend(%s)
+`
+
+const sshPullPlugin = `from tmt.guest import GuestSsh
+from tmt.utils import Command
 
 # TMT pulls each finish task's data over the unprivileged SSH connection
 # immediately after that task finishes. An appended finish task is therefore
 # too late for an upstream task which creates a root-owned artifact, such as
-# a copied audit.log. Repair the disposable guest artifact directory directly
-# before each pull so the source task's output is included in the transfer.
+# a copied audit.log. TMT installs setfacl for non-root guests using --become.
 _azldev_original_pull = GuestSsh.pull
 
 def _azldev_pull(self, source=None, destination=None, options=None):
 	path = source or self.plan_workdir
-	if self.user != "root":
-		self.execute(Command("sudo", "chmod", "-R", "a+rX", path), silent=True)
+	if not self.is_dry_run and self.user != "root":
+		self.execute(Command("sudo", "setfacl", "-R", "-P", "-m", f"u:{self.user}:rX", "--", path), silent=True)
 	return _azldev_original_pull(self, source=source, destination=destination, options=options)
 
 GuestSsh.pull = _azldev_pull
@@ -857,9 +858,7 @@ func resolveSourceRunDir(env *azldev.Env, sourceDir string) (string, error) {
 	return sourceDir, nil
 }
 
-// prepareTMTTestDir creates the per-test directory and, for virtual runs, the
-// testcloud plugin. It returns the plugin directory, which is empty when no
-// plugin is needed.
+// prepareTMTTestDir creates the per-test directory and any provisioner plugins.
 func prepareTMTTestDir(env *azldev.Env, testDir string, settings tmtRunSettings) (string, error) {
 	if env.DryRun() {
 		return "", nil
@@ -869,13 +868,24 @@ func prepareTMTTestDir(env *azldev.Env, testDir string, settings tmtRunSettings)
 		return "", fmt.Errorf("create test directory:\n%w", err)
 	}
 
-	if settings.Provision != ProvisionVirtual {
+	if settings.Provision != ProvisionVirtual && settings.Provision != ProvisionConnect {
 		return "", nil
 	}
 
-	pluginDir, err := writeTestcloudPlugin(env, testDir)
-	if err != nil {
-		return "", fmt.Errorf("write testcloud cloud-init plugin:\n%w", err)
+	pluginDir := filepath.Join(testDir, "tmt-plugins")
+	if err := env.FS().MkdirAll(pluginDir, fileperms.PublicDir); err != nil {
+		return "", fmt.Errorf("create TMT plugin directory:\n%w", err)
+	}
+
+	pluginPath := filepath.Join(pluginDir, "azldev_ssh.py")
+	if err := fileutils.WriteFile(env.FS(), pluginPath, []byte(sshPullPlugin), fileperms.PrivateFile); err != nil {
+		return "", fmt.Errorf("write SSH artifact plugin:\n%w", err)
+	}
+
+	if settings.Provision == ProvisionVirtual {
+		if err := writeTestcloudPlugin(env, pluginDir); err != nil {
+			return "", fmt.Errorf("write testcloud cloud-init plugin:\n%w", err)
+		}
 	}
 
 	return pluginDir, nil
@@ -1234,7 +1244,7 @@ func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string
 // writeTestcloudPlugin installs a tiny TMT plugin which adds a cloud-init
 // workaround before testcloud's readiness check. Azure Linux VM images can run
 // firewalld with no default allowance for testcloud's SSH endpoint.
-func writeTestcloudPlugin(env *azldev.Env, testDir string) (string, error) {
+func writeTestcloudPlugin(env *azldev.Env, pluginDir string) error {
 	workarounds := []string{
 		// Fedora Podman plans use this standard test account for linger and
 		// rootless-container setup. Azure Linux cloud images do not ship it.
@@ -1244,20 +1254,15 @@ func writeTestcloudPlugin(env *azldev.Env, testDir string) (string, error) {
 
 	encodedWorkarounds, err := json.Marshal(workarounds)
 	if err != nil {
-		return "", fmt.Errorf("encode testcloud workarounds:\n%w", err)
-	}
-
-	pluginDir := filepath.Join(testDir, "tmt-plugins")
-	if err := env.FS().MkdirAll(pluginDir, fileperms.PublicDir); err != nil {
-		return "", fmt.Errorf("create testcloud plugin directory:\n%w", err)
+		return fmt.Errorf("encode testcloud workarounds:\n%w", err)
 	}
 
 	plugin := fmt.Sprintf(testcloudPluginTemplate, encodedWorkarounds)
 
 	pluginPath := filepath.Join(pluginDir, "azldev_testcloud.py")
 	if err := fileutils.WriteFile(env.FS(), pluginPath, []byte(plugin), fileperms.PrivateFile); err != nil {
-		return "", fmt.Errorf("write testcloud plugin:\n%w", err)
+		return fmt.Errorf("write testcloud plugin:\n%w", err)
 	}
 
-	return pluginDir, nil
+	return nil
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/cmds/component"
+	"github.com/microsoft/azure-linux-dev-tools/internal/global/testctx"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 	"github.com/stretchr/testify/assert"
@@ -85,6 +86,10 @@ func TestConnectCommandAndReports(t *testing.T) {
 				env := reportTestEnv(t)
 				require.NoError(t, fileutils.WriteFile(env.TestFS, "/project/key", []byte("key"), fileperms.PrivateFile))
 
+				osEnv, ok := env.TestOSEnv.(*testctx.TestOSEnv)
+				require.True(t, ok)
+				osEnv.SetEnv("TMT_PLUGINS", "/caller/plugins")
+
 				for key, value := range map[string]string{
 					"TMT_SSH_STRICT_HOST_KEY_CHECKING": "yes",
 					"TMT_SSH_USER_KNOWN_HOSTS_FILE":    "/trusted/known_hosts",
@@ -127,21 +132,14 @@ func TestConnectCommandAndReports(t *testing.T) {
 						"azldev-junit", "--no-include-output-log")
 					assert.Equal(t, want, cmd.Args)
 
+					// os/exec resolves duplicate variables before launching the child.
+					effectiveEnv := cmd.Environ()
 					for _, variable := range []string{
 						"TMT_SSH_STRICT_HOST_KEY_CHECKING=yes", "TMT_SSH_USER_KNOWN_HOSTS_FILE=/trusted/known_hosts",
-						"TMT_SSH_BATCH_MODE=yes", "TMT_SSH_CONNECT_TIMEOUT=30", "TMT_PLUGINS=/caller/plugins",
+						"TMT_SSH_BATCH_MODE=yes", "TMT_SSH_CONNECT_TIMEOUT=30",
+						"TMT_PLUGINS=" + filepath.Join(filepath.Dir(native), "tmt-plugins") + ":/caller/plugins",
 					} {
-						assert.Contains(t, cmd.Env, variable)
-						prefix, _, _ := strings.Cut(variable, "=")
-						count := 0
-
-						for _, entry := range cmd.Env {
-							if strings.HasPrefix(entry, prefix+"=") {
-								count++
-							}
-						}
-
-						assert.Equal(t, 1, count)
+						assert.True(t, slices.Contains(effectiveEnv, variable), "missing %s", variable)
 					}
 
 					require.NoError(t, fileutils.WriteFile(env.TestFS,

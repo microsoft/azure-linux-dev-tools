@@ -184,7 +184,10 @@ Populate the known-hosts file with a verified host key before running; for a
 non-default port its entry uses `[127.0.0.1]:22429`. azldev inherits the caller's
 `TMT_SSH_*` environment unchanged, so TMT can override its default SSH options.
 Use these environment settings rather than relying on plan-level SSH options
-to override host-key policy. Connect also leaves caller `TMT_PLUGINS` intact.
+to override host-key policy. Connect prepends its artifact plugin to the caller's
+`TMT_PLUGINS` search path. Before each pull, the plugin uses `sudo setfacl` to
+grant the SSH user read and traversal access to the collected files and directories,
+including private root-owned test output. These ACLs remain on the guest.
 
 Candidate `--rpm` files are optional **only for connect**. If supplied, TMT copies
 and installs them in an inserted prepare step, just as for virtual/local.
