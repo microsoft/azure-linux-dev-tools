@@ -178,15 +178,13 @@ func TestComponentTestCSVWithNoisyCommands(t *testing.T) {
 	assert.NotContains(t, output.String(), "<diagnostic>")
 }
 
-func TestComponentTestFreshArtifactsAndFailFast(t *testing.T) {
+func TestComponentTestFreshArtifactsAfterFailure(t *testing.T) {
 	env := reportTestEnv(t)
 	comp := env.Config.Components[testTMTComponentName]
-	comp.Tests = &projectconfig.ComponentTestsConfig{Tests: []projectconfig.TestRef{{Name: "first"}, {Name: "second"}}}
+	comp.Tests = &projectconfig.ComponentTestsConfig{Tests: []projectconfig.TestRef{{Name: "first"}}}
 
 	env.Config.Components[testTMTComponentName] = comp
-	for _, name := range []string{"first", "second"} {
-		env.Config.Tests[name] = projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{}}
-	}
+	env.Config.Tests["first"] = projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{}}
 
 	var roots []string
 
@@ -208,7 +206,7 @@ func TestComponentTestFreshArtifactsAndFailFast(t *testing.T) {
 	require.Len(t, roots, 2)
 	assert.NotEqual(t, roots[0], roots[1])
 	assert.NotEqual(t, first[0].ArtifactDir, second[0].ArtifactDir)
-	assert.Equal(t, "first", first[0].Test, "no rows for unattempted entries")
+	assert.Equal(t, "first", first[0].Test)
 }
 
 type unreadableArtifactFS struct {

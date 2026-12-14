@@ -31,8 +31,8 @@ MCP server.
 Directory paths in the emitted content (such as the lock, generated
 upstream-commit, and rendered-spec directories) are resolved from the loaded
 azldev.toml, falling back to azldev's built-in defaults when no configuration is
-found. The emitted content also reflects the mode azldev runs in, so pass
---without-lockfile to describe the lock-file-free workflow. The bindings reflect
+found. By default, the content includes both lock-file and lockless workflows
+selected per component by lockless-components.txt. The bindings reflect
 the project azldev runs in, so pair --output-dir with -C pointing at the target
 repository when scaffolding a different repo.
 
@@ -53,8 +53,8 @@ azldev docs agent install [flags]
 ### Options
 
 ```
-      --full                inline the full skill into SKILL.md instead of a light MCP wrapper
-  -h, --help                help for install
+      --full[=true|false]   inline the full skill into SKILL.md instead of a light MCP wrapper
+  -h, --help[=true|false]   help for install
       --layout string       skill layout: 'agents' (.agents/skills) or 'github' (.github/skills) (default "agents")
   -o, --output-dir string   target repository directory to write agent files into (default ".")
 ```
@@ -62,19 +62,19 @@ azldev docs agent install [flags]
 ### Options inherited from parent commands
 
 ```
-  -y, --accept-all                accept all prompts
-      --color mode                output colorization mode {always, auto, never} (default auto)
-      --concurrency int           base concurrency limit (default: number of logical CPUs; minimum 1)
-      --config-file stringArray   additional TOML config file(s) to merge (may be repeated)
-  -n, --dry-run                   dry run only (do not take action)
-      --network-retries int       maximum number of attempts for network operations (minimum 1) (default 3)
-      --no-default-config         disable default configuration
-  -O, --output-format fmt         output format {csv, json, markdown, table} (default table)
-      --permissive-config         do not fail on unknown fields in TOML config files
-  -C, --project string            path to Azure Linux project
-  -q, --quiet                     only enable minimal output
-  -v, --verbose                   enable verbose output
-      --without-lockfile          preview: track resolved upstream commits in generated config instead of lock files
+  -y, --accept-all[=true|false]          accept all prompts
+      --color mode                       output colorization mode {always, auto, never} (default auto)
+      --concurrency int                  base concurrency limit (default: number of logical CPUs; minimum 1)
+      --config-file stringArray          additional TOML config file(s) to merge (may be repeated)
+  -n, --dry-run[=true|false]             dry run only (do not take action)
+      --network-retries int              maximum number of attempts for network operations (minimum 1) (default 3)
+      --no-default-config[=true|false]   disable default configuration
+  -O, --output-format fmt                output format {csv, json, markdown, table} (default table)
+      --permissive-config[=true|false]   do not fail on unknown fields in TOML config files
+  -C, --project string                   path to Azure Linux project
+  -q, --quiet[=true|false]               only enable minimal output
+      --unique-mockroot[=true|false]     use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently
+  -v, --verbose[=true|false]             enable verbose output
 ```
 
 ### SEE ALSO

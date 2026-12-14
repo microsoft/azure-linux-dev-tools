@@ -188,9 +188,13 @@ func ApplySpecOverlay(overlay projectconfig.ComponentOverlay, openedSpec *spec.S
 			destFilename = filepath.Base(overlay.Source)
 		}
 
-		err := openedSpec.AddPatchEntry(overlay.PackageName, destFilename)
+		number, err := openedSpec.AddPatchEntry(overlay.PackageName, destFilename)
 		if err != nil {
 			return fmt.Errorf("failed to add patch entry to spec:\n%w", err)
+		}
+
+		if number >= 0 {
+			slog.Info("Added patch", "file", destFilename, "number", number)
 		}
 	case projectconfig.ComponentOverlayRemovePatch:
 		err := openedSpec.RemovePatchEntry(overlay.Filename)

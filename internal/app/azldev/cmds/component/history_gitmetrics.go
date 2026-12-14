@@ -25,7 +25,7 @@ type historyContext struct {
 }
 
 // newHistoryContext opens the project repository once just to resolve the
-// worktree root, then discards it: go-git's *Repository is not safe to
+// worktree root, then closes it: go-git's *Repository is not safe to
 // share across goroutines (see synthistory.go which always opens a fresh
 // repo per component). Per-worker repos are reopened inline.
 func newHistoryContext(env *azldev.Env) (*historyContext, error) {
@@ -39,13 +39,15 @@ func newHistoryContext(env *azldev.Env) (*historyContext, error) {
 		return nil, fmt.Errorf("opening project repository:\n%w", err)
 	}
 
+	defer git.CloseRepo(repo)
+
 	worktree, err := repo.Worktree()
 	if err != nil {
 		return nil, fmt.Errorf("getting project worktree:\n%w", err)
 	}
 
 	return &historyContext{
-		repoRoot: worktree.Filesystem.Root(),
+		repoRoot: worktree.Filesystem().Root(),
 		lockDir:  cfg.Project.LockDir,
 	}, nil
 }
@@ -161,7 +163,7 @@ func collectUniqueTomlRelPathsFromStubs(repoRoot string, stubs []historyStub) []
 			continue
 		}
 
-		relPath, err := repoRelPath(repoRoot, absPath)
+		relPath, err := git.RepoRelPath(repoRoot, absPath)
 		if err != nil {
 			continue
 		}
@@ -223,7 +225,7 @@ func populateTomlMetrics(
 	tomlAbsPath := config.SourceConfigFile.SourcePath()
 	result.SharedToml = tomlSharing[tomlAbsPath] > 1
 
-	tomlRelPath, err := repoRelPath(ctx.repoRoot, tomlAbsPath)
+	tomlRelPath, err := git.RepoRelPath(ctx.repoRoot, tomlAbsPath)
 	if err != nil {
 		// A TOML file outside the repo isn't a hard error -- record a
 		// warning and leave path/commit counts empty.
@@ -327,7 +329,7 @@ func populateLockMetrics(
 		return
 	}
 
-	lockRelPath, err := repoRelPath(ctx.repoRoot, lockAbsPath)
+	lockRelPath, err := git.RepoRelPath(ctx.repoRoot, lockAbsPath)
 	if err != nil {
 		// Lock dir lives outside the repo: nothing to count.
 		result.Warnings = append(result.Warnings,
@@ -344,6 +346,8 @@ func populateLockMetrics(
 		if openErr != nil {
 			return nil, fmt.Errorf("opening project repository:\n%w", openErr)
 		}
+
+		defer git.CloseRepo(repo)
 
 		return sources.FindFingerprintChanges(env.Context(), env, repo, ctx.repoRoot, lockRelPath)
 	}()

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 cd /workdir/project
-find /workdir/fixture /workdir/root-fixture -type f -print0 | sort -z | xargs -0 sha256sum >/artifacts/source-before
+find /workdir/fixture /workdir/root-fixture /workdir/multi-fixture /workdir/pass-empty-fixture \
+    -type f -print0 | sort -z | xargs -0 sha256sum >/artifacts/source-before
 if rpm -q jq >/dev/null 2>&1; then
     echo "jq must be absent before TMT installs the declared dependency" >&2
     exit 1
@@ -19,16 +20,15 @@ done
 
 for case in pass private-data mixed skip fail warn with.dots empty prepare-failure finish-failure report-failure multi pass-empty root; do
     source=/workdir/fixture
-    plan="/plans/${case}$"
+    plan_args=(--plan "/plans/${case}")
     case "${case}" in
-        multi) plan='/plans/(pass|skip)$' ;;
-        pass-empty) plan='/plans/(pass|empty)$' ;;
-        root) source=/workdir/root-fixture; plan='/$' ;;
+        multi|pass-empty) source="/workdir/${case}-fixture"; plan_args=() ;;
+        root) source=/workdir/root-fixture; plan_args=(--plan /) ;;
     esac
     set +e
     TMT_STATE_FORMAT=json azldev --no-default-config component test azldev-tmt-probe \
         --provision local --source-dir "${source}" --work-dir /artifacts/work \
-        --plan "${plan}" --rpm /opt/azldev-tmt-fixtures/candidate.rpm -O json \
+        "${plan_args[@]}" --rpm /opt/azldev-tmt-fixtures/candidate.rpm -O json \
         >"/artifacts/${case}.json" 2>"/artifacts/${case}.stderr"
     status=$?
     set -e
@@ -98,6 +98,7 @@ for name, sig in (("sigint", signal.SIGINT), ("sigterm", signal.SIGTERM), ("pipe
 PY
 mv /artifacts/work/tmt/venv/bin/tmt-original /artifacts/work/tmt/venv/bin/tmt
 
-find /workdir/fixture /workdir/root-fixture -type f -print0 | sort -z | xargs -0 sha256sum >/artifacts/source-after
+find /workdir/fixture /workdir/root-fixture /workdir/multi-fixture /workdir/pass-empty-fixture \
+    -type f -print0 | sort -z | xargs -0 sha256sum >/artifacts/source-after
 cmp /artifacts/source-before /artifacts/source-after
 rpm -q jq

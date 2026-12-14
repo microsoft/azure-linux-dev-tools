@@ -195,7 +195,7 @@ func TestTryBumpStaticRelease_ManualSkips(t *testing.T) {
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationManual},
 	})
 
-	require.NoError(t, preparer.tryBumpStaticRelease(comp, testSourcesDir, 3))
+	require.NoError(t, preparer.tryBumpStaticRelease(t.Context(), comp, testSourcesDir, 3))
 }
 
 func TestTryBumpStaticRelease_AutoreleaseSkips(t *testing.T) {
@@ -208,7 +208,93 @@ func TestTryBumpStaticRelease_AutoreleaseSkips(t *testing.T) {
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationAuto},
 	})
 
-	require.NoError(t, preparer.tryBumpStaticRelease(comp, filepath.Join(testSourcesDir, "test-pkg"), 3))
+	require.NoError(t, preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Join(testSourcesDir, "test-pkg"), 3))
+}
+
+func TestSourcePreparer_ReleaseFormattingByLockMode(t *testing.T) {
+	for _, editor := range []spec.EditorMode{spec.EditorLegacy, spec.EditorStructural} {
+		for _, mode := range []struct {
+			name     string
+			lockless bool
+		}{
+			{name: "locked"},
+			{name: "lockless", lockless: true},
+		} {
+			t.Run(fmt.Sprintf("%s/%s", editor, mode.name), func(t *testing.T) {
+				ctx := newBumpspecCtx()
+
+				preparer := &sourcePreparerImpl{
+					fs: ctx.FS(), dryRunnable: ctx, specEditor: editor, withoutLockfile: mode.lockless,
+					autoreleaseCtx: ctx,
+				}
+				ctx.CmdFactory.RunAndGetOutputHandler = func(*exec.Cmd) (string, error) {
+					return "azldev_release=2\n", nil
+				}
+				specPath := writeTestSpec(t, ctx.FS(), "curl", "Name: curl\nVersion: 1\nrelease:\t 1%{?dist}\n")
+				overlay := projectconfig.ComponentOverlay{
+					Type: projectconfig.ComponentOverlayUpdateSpecTag, Tag: "Release", Value: "2%{?dist}",
+				}
+				require.NoError(t, preparer.applyOverlayList([]projectconfig.ComponentOverlay{overlay},
+					filepath.Dir(specPath), specPath))
+
+				prefix := "Release: "
+				if mode.lockless {
+					prefix = "release:\t "
+				}
+
+				content, err := fileutils.ReadFile(ctx.FS(), specPath)
+				require.NoError(t, err)
+				assert.Contains(t, string(content), "\n"+prefix+"2%{?dist}\n")
+
+				comp := mockReleaseComponent(gomock.NewController(t), "curl", projectconfig.ReleaseCalculationStatic)
+				require.NoError(t, preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Dir(specPath), 1))
+				content, err = fileutils.ReadFile(ctx.FS(), specPath)
+				require.NoError(t, err)
+				assert.Contains(t, string(content), "\n"+prefix+"3%{?dist}\n")
+			})
+		}
+	}
+}
+
+func TestTryBumpStaticRelease_DetectionByLockMode(t *testing.T) {
+	for _, lockless := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lockless=%t", lockless), func(t *testing.T) {
+			ctx := newBumpspecCtx()
+			preparer := &sourcePreparerImpl{
+				fs: ctx.FS(), withoutLockfile: lockless, autoreleaseCtx: ctx,
+			}
+			content := "%global rel %{autorelease -b 7}\nName: test-pkg\nVersion: 1\nRelease: %{rel}\n"
+			path := writeTestSpec(t, ctx.FS(), "test-pkg", content)
+			comp := mockReleaseComponent(gomock.NewController(t), "test-pkg", projectconfig.ReleaseCalculationAuto)
+			queried := false
+			ctx.CmdFactory.RunAndGetOutputHandler = func(cmd *exec.Cmd) (string, error) {
+				queried = true
+
+				for _, arg := range cmd.Args {
+					if marker, found := strings.CutPrefix(arg, "autorelease(e:s:pb:n) "); found {
+						return "azldev_release=" + marker, nil
+					}
+				}
+
+				t.Fatal("expected autorelease detection query")
+
+				return "", nil
+			}
+
+			err := preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Dir(path), 3)
+			if lockless {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "cannot be auto-bumped")
+			}
+
+			assert.Equal(t, lockless, queried)
+
+			actual, err := fileutils.ReadFile(ctx.FS(), path)
+			require.NoError(t, err)
+			assert.Equal(t, content, string(actual), "detection must not rewrite aliases or bases")
+		})
+	}
 }
 
 func TestTryBumpStaticRelease_StaticBumps(t *testing.T) {
@@ -221,7 +307,7 @@ func TestTryBumpStaticRelease_StaticBumps(t *testing.T) {
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationAuto},
 	})
 
-	require.NoError(t, preparer.tryBumpStaticRelease(comp, filepath.Join(testSourcesDir, "test-pkg"), 3))
+	require.NoError(t, preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Join(testSourcesDir, "test-pkg"), 3))
 
 	content, err := fileutils.ReadFile(memFS, specPath)
 	require.NoError(t, err)
@@ -238,7 +324,7 @@ func TestTryBumpStaticRelease_NonStandardErrorsWithoutManual(t *testing.T) {
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationAuto},
 	})
 
-	err := preparer.tryBumpStaticRelease(comp, filepath.Join(testSourcesDir, "kernel"), 3)
+	err := preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Join(testSourcesDir, "kernel"), 3)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot be auto-bumped")
 	assert.Contains(t, err.Error(), "release.calculation")
@@ -254,7 +340,7 @@ func TestTryBumpStaticRelease_NonStandardSucceedsWithManual(t *testing.T) {
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationManual},
 	})
 
-	require.NoError(t, preparer.tryBumpStaticRelease(comp, filepath.Join(testSourcesDir, "kernel"), 3))
+	require.NoError(t, preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Join(testSourcesDir, "kernel"), 3))
 }
 
 func TestTryBumpStaticRelease_ExplicitAutoreleaseSkips(t *testing.T) {
@@ -265,7 +351,7 @@ func TestTryBumpStaticRelease_ExplicitAutoreleaseSkips(t *testing.T) {
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationAutorelease},
 	})
 
-	require.NoError(t, preparer.tryBumpStaticRelease(comp, testSourcesDir, 3))
+	require.NoError(t, preparer.tryBumpStaticRelease(t.Context(), comp, testSourcesDir, 3))
 }
 
 func TestTryBumpStaticRelease_ExplicitStaticBumps(t *testing.T) {
@@ -278,7 +364,7 @@ func TestTryBumpStaticRelease_ExplicitStaticBumps(t *testing.T) {
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationStatic},
 	})
 
-	require.NoError(t, preparer.tryBumpStaticRelease(comp, filepath.Join(testSourcesDir, "test-pkg"), 3))
+	require.NoError(t, preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Join(testSourcesDir, "test-pkg"), 3))
 	content, err := fileutils.ReadFile(memFS, filepath.Join(testSourcesDir, "test-pkg", "test-pkg.spec"))
 	require.NoError(t, err)
 	assert.Contains(t, string(content), "Release: 4%{?dist}")
@@ -294,7 +380,7 @@ func TestTryBumpStaticRelease_ExplicitStaticErrorsOnAutorelease(t *testing.T) {
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationStatic},
 	})
 
-	err := preparer.tryBumpStaticRelease(comp, filepath.Join(testSourcesDir, "test-pkg"), 3)
+	err := preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Join(testSourcesDir, "test-pkg"), 3)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `release.calculation = "autorelease"`)
 }
@@ -319,7 +405,7 @@ Release: 2%{?dist}
 		Release: projectconfig.ReleaseConfig{Calculation: projectconfig.ReleaseCalculationAuto},
 	})
 
-	require.NoError(t, preparer.tryBumpStaticRelease(comp, specDir, 3))
+	require.NoError(t, preparer.tryBumpStaticRelease(t.Context(), comp, specDir, 3))
 
 	release, err := GetReleaseTagValue(memFS, specPath)
 	require.NoError(t, err)
@@ -350,7 +436,7 @@ func TestTryBumpStaticRelease_StaticBumpsNonConditionalDist(t *testing.T) {
 		},
 	})
 
-	err := preparer.tryBumpStaticRelease(comp, filepath.Join(testSourcesDir, "test-pkg"), 3)
+	err := preparer.tryBumpStaticRelease(t.Context(), comp, filepath.Join(testSourcesDir, "test-pkg"), 3)
 	require.NoError(t, err)
 
 	specPath := filepath.Join(testSourcesDir, "test-pkg", "test-pkg.spec")

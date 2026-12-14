@@ -34,9 +34,18 @@ func (s *structuralSpec) SetTag(packageName string, tag string, value string) (e
 
 // UpdateExistingTag replaces every instance of the named tag in the given
 // package with the provided value. If no such tag exists, it returns an error.
-func (s *structuralSpec) UpdateExistingTag(packageName string, tag string, value string) (err error) {
+func (s *structuralSpec) UpdateExistingTag(packageName string, tag string, value string) error {
 	slog.Debug("Updating tag in spec", "package", packageName, "tag", tag, "newValue", value)
 
+	return s.UpdateExistingTagFunc(packageName, tag, func(string) (string, error) { return value, nil })
+}
+
+// UpdateExistingTagFunc replaces the value of every instance of the named tag in the given
+// package with the value returned by update for that instance's current value. If no such
+// tag exists, it returns an error.
+func (s *structuralSpec) UpdateExistingTagFunc(
+	packageName string, tag string, update func(current string) (string, error),
+) (err error) {
 	tagToCompareAgainst := strings.ToLower(tag)
 
 	var updated bool
@@ -47,12 +56,17 @@ func (s *structuralSpec) UpdateExistingTag(packageName string, tag string, value
 				return nil
 			}
 
-			parsedTag, _, isTag := parseTagLine(line.Text)
+			parsedTag, current, isTag := parseTagLine(line.Text)
 			if !isTag || strings.ToLower(parsedTag) != tagToCompareAgainst {
 				return nil
 			}
 
-			line.Replace(fmt.Sprintf("%s: %s", tag, value))
+			value, updateErr := update(current)
+			if updateErr != nil {
+				return updateErr
+			}
+
+			line.Replace(updatedTagLine(line.Text, tag, value, s.preserveReleaseFormatting))
 
 			updated = true
 
@@ -192,6 +206,27 @@ func (s *structuralSpec) GetTag(packageName string, tag string) (string, error) 
 	return foundValue, nil
 }
 
+// GetTags returns the values of all instances of the named tag in the given
+// package, in spec order. Returns [ErrNoSuchTag] if the tag does not exist.
+func (s *structuralSpec) GetTags(packageName string, tag string) ([]string, error) {
+	var values []string
+
+	err := s.inspectTree(func(tree *specTree) error {
+		values = tree.GetTags(packageName, tag)
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if len(values) == 0 {
+		return nil, fmt.Errorf("tag %#q not found in package %#q:\n%w", tag, packageName, ErrNoSuchTag)
+	}
+
+	return values, nil
+}
+
 // GetLastTag returns the value of the final lexical instance of the named tag
 // in the given package. Returns [ErrNoSuchTag] if the tag does not exist.
 func (s *structuralSpec) GetLastTag(packageName string, tag string) (string, error) {
@@ -293,12 +328,20 @@ func (s *structuralSpec) AddTag(packageName string, tag string, value string) (e
 func (s *structuralSpec) InsertTag(packageName string, tag string, value string) error {
 	slog.Debug("Inserting tag to spec", "package", packageName, "tag", tag, "value", value)
 
+	return s.insertTagAfterFamily(packageName, tag, value, true)
+}
+
+func (s *structuralSpec) insertTagAfterFamily(
+	packageName, tag, value string, fallbackToAnyTag bool,
+) error {
 	sectionName := ""
 	if packageName != "" {
 		sectionName = packageSectionName
 	}
 
-	insertAfter, found, err := findLinearTagInsertPosition(s.rawLines, sectionName, packageName, structuralTagFamily(tag))
+	insertAfter, found, err := findLinearTagInsertPosition(
+		s.rawLines, sectionName, packageName, structuralTagFamily(tag), fallbackToAnyTag,
+	)
 	if err != nil {
 		return err
 	}
@@ -325,7 +368,9 @@ func (s *structuralSpec) InsertTag(packageName string, tag string, value string)
 // ignoring directive-shaped macro bodies.
 //
 //nolint:cyclop,gocognit,nestif // One pass keeps macro, section, and conditional state synchronized.
-func findLinearTagInsertPosition(lines []string, sectionName, packageName, family string) (int, bool, error) {
+func findLinearTagInsertPosition(
+	lines []string, sectionName, packageName, family string, fallbackToAnyTag bool,
+) (int, bool, error) {
 	lastAny, lastFamily := -1, -1
 	lastAnyConditional, lastFamilyConditional := -1, -1
 	currentName, currentPackage := "", ""
@@ -384,9 +429,13 @@ func findLinearTagInsertPosition(lines []string, sectionName, packageName, famil
 			sectionName, packageName, ErrSectionNotFound)
 	}
 
-	insertAfter, conditionalStart := lastAny, lastAnyConditional
-	if lastFamily >= 0 {
+	insertAfter, conditionalStart := -1, -1
+
+	switch {
+	case lastFamily >= 0:
 		insertAfter, conditionalStart = lastFamily, lastFamilyConditional
+	case fallbackToAnyTag:
+		insertAfter, conditionalStart = lastAny, lastAnyConditional
 	}
 
 	if insertAfter < 0 {
@@ -726,26 +775,31 @@ func (s *structuralSpec) HasSection(sectionName string) (bool, error) {
 }
 
 // AddPatchEntry registers a patch in the spec, either by appending to an existing %patchlist
-// section or by adding a new PatchN tag with the next available number. Returns an error
-// if the spec cannot be examined or updated.
-func (s *structuralSpec) AddPatchEntry(packageName, filename string) error {
+// section or by adding a new PatchN tag with the next available number. Returns the assigned
+// number, or -1 when appending to '%patchlist' or when the spec cannot be examined or updated.
+func (s *structuralSpec) AddPatchEntry(packageName, filename string) (int, error) {
 	slog.Debug("Adding patch entry to spec", "package", packageName, "filename", filename)
 
 	hasPatchlist, err := s.HasSection("%patchlist")
 	if err != nil {
-		return fmt.Errorf("failed to check for %%patchlist section:\n%w", err)
+		return -1, fmt.Errorf("failed to check for %%patchlist section:\n%w", err)
 	}
 
 	if hasPatchlist {
-		return s.AppendLinesToSection("%patchlist", "", []string{filename})
+		return -1, s.AppendLinesToSection("%patchlist", "", []string{filename})
 	}
 
 	highest, err := s.GetHighestPatchTagNumber()
 	if err != nil {
-		return fmt.Errorf("failed to scan for existing patch tags:\n%w", err)
+		return -1, fmt.Errorf("failed to scan for existing patch tags:\n%w", err)
 	}
 
-	return s.AddTag(packageName, fmt.Sprintf("Patch%d", highest+1), filename)
+	number := highest + 1
+	if err := s.insertTagAfterFamily(packageName, fmt.Sprintf("Patch%d", number), filename, false); err != nil {
+		return -1, err
+	}
+
+	return number, nil
 }
 
 // RemovePatchEntry removes all references to patches matching the given pattern from the spec.

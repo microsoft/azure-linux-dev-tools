@@ -5,6 +5,7 @@ package sources_test
 
 import (
 	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -17,6 +18,54 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestApplyAddPatchOverlayLogsAssignedNumber(t *testing.T) {
+	tests := []struct {
+		name       string
+		spec       string
+		wantNumber string
+	}{
+		{
+			name:       "first patch",
+			spec:       "Name: example\n",
+			wantNumber: "number=0",
+		},
+		{
+			name:       "next patch",
+			spec:       "Name: example\nPatch12: existing.patch\n",
+			wantNumber: "number=13",
+		},
+		{
+			name: "patchlist does not log a number",
+			spec: "Name: example\n\n%patchlist\nexisting.patch\n",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			var logs bytes.Buffer
+
+			originalLogger := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(originalLogger) })
+
+			_, err := applyOverlayToSpecContents(t, projectconfig.ComponentOverlay{
+				Type:     projectconfig.ComponentOverlayAddPatch,
+				Source:   "fix.patch",
+				Filename: "renamed.patch",
+			}, testCase.spec)
+			require.NoError(t, err)
+
+			if testCase.wantNumber == "" {
+				assert.Empty(t, logs.String())
+			} else {
+				assert.Contains(t, logs.String(), "level=INFO")
+				assert.Contains(t, logs.String(), "file=renamed.patch")
+				assert.Contains(t, logs.String(), testCase.wantNumber)
+			}
+		})
+	}
+}
 
 func applyOverlayToSpecContents(
 	t *testing.T, overlay projectconfig.ComponentOverlay, specContents string,

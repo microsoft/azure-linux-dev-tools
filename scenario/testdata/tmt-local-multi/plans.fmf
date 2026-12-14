@@ -1,0 +1,15 @@
+discover:
+  how: fmf
+execute:
+  how: tmt
+report:
+  - how: display
+  - how: junit
+    name: supplied-junit
+    include-output-log: false
+/pass:
+  discover+:
+    test: ^/tests/probe$
+/skip:
+  discover+:
+    test: ^/tests/skip$

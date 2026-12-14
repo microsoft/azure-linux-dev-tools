@@ -23,6 +23,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/global/opctx"
 	"github.com/microsoft/azure-linux-dev-tools/internal/lockfile"
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
+	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/mock"
 )
 
 // Parameters used to construct an [Env].
@@ -35,8 +36,8 @@ type EnvOptions struct {
 
 	// WithoutLockfile selects the preview lock-file-free mode, in which
 	// component state is tracked by generated upstream-commit config instead
-	// of per-component lock files. Set from the global '--without-lockfile'
-	// flag; false selects the default lock-file behavior.
+	// of per-component lock files. Used for internal historical comparisons;
+	// CLI operations select their modes from the project's component list.
 	WithoutLockfile bool
 
 	// Injected dependencies.
@@ -227,6 +228,29 @@ func (env *Env) SetVerbose(verbose bool) {
 	env.verbose = verbose
 }
 
+// SetUniqueMockRoot configures unique mock roots for the current CLI action.
+func (env *Env) SetUniqueMockRoot(enabled bool, action string) {
+	env.ctx = mock.WithUniqueRoots(env.ctx, enabled, action)
+}
+
+// UniqueMockRootEnabled reports whether unique mock roots were requested for the current CLI action.
+func (env *Env) UniqueMockRootEnabled() bool {
+	return mock.UniqueRootsEnabled(env.ctx)
+}
+
+// WithMockRootComponents returns a shallow copy with component-specific mock root labels.
+func (env *Env) WithMockRootComponents(names ...string) *Env {
+	return env.WithContext(mock.WithRootComponents(env.ctx, names...))
+}
+
+// WithContext returns a shallow copy using the supplied context for cancellation and values.
+func (env *Env) WithContext(ctx context.Context) *Env {
+	childEnv := *env
+	childEnv.ctx = ctx
+
+	return &childEnv
+}
+
 // NetworkRetries returns the maximum number of attempts for network operations.
 func (env *Env) NetworkRetries() int {
 	return env.networkRetries
@@ -281,6 +305,12 @@ func (env *Env) SetPermissiveConfigParsing(permissive bool) {
 // config instead of per-component lock files, and no lock store is available.
 func (env *Env) WithoutLockfile() bool {
 	return env.withoutLockfile
+}
+
+// ComponentWithoutLockfile reports the selected component's mode, honoring the
+// internal whole-project override used by historical comparisons.
+func (env *Env) ComponentWithoutLockfile(name string) bool {
+	return env.withoutLockfile || (env.config != nil && env.config.LocklessComponents[name])
 }
 
 // SetEventListener registers the event listener to be used in this environment.

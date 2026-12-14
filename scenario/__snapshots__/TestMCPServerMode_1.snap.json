@@ -89,7 +89,7 @@
        "type": "boolean"
       },
       "spec-editor": {
-       "description": "Select the RPM spec editor (legacy or experimental)",
+       "description": "Select the RPM spec editor ('structural' or deprecated 'legacy')",
        "type": "string"
       },
       "spec-path": {
@@ -101,14 +101,14 @@
        "description": "Git ref to compare to",
        "type": "string"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -205,21 +205,21 @@
        "type": "boolean"
       },
       "spec-editor": {
-       "description": "Select the RPM spec editor (legacy or experimental)",
+       "description": "Select the RPM spec editor ('structural' or deprecated 'legacy')",
        "type": "string"
       },
       "spec-path": {
        "description": "Spec path",
        "type": "string"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -314,21 +314,21 @@
        "type": "string"
       },
       "spec-editor": {
-       "description": "Select the RPM spec editor (legacy or experimental)",
+       "description": "Select the RPM spec editor ('structural' or deprecated 'legacy')",
        "type": "string"
       },
       "spec-path": {
        "description": "Spec path",
        "type": "string"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -413,21 +413,21 @@
        "type": "boolean"
       },
       "spec-editor": {
-       "description": "Select the RPM spec editor (legacy or experimental)",
+       "description": "Select the RPM spec editor ('structural' or deprecated 'legacy')",
        "type": "string"
       },
       "spec-path": {
        "description": "Spec path",
        "type": "string"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -527,12 +527,17 @@
        "type": "boolean"
       },
       "spec-editor": {
-       "description": "Select the RPM spec editor (legacy or experimental)",
+       "description": "Select the RPM spec editor ('structural' or deprecated 'legacy')",
        "type": "string"
       },
       "spec-path": {
        "description": "Spec path",
        "type": "string"
+      },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
       },
       "upstream-status": {
        "default": "",
@@ -542,11 +547,6 @@
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -621,14 +621,14 @@
        "description": "only enable minimal output",
        "type": "boolean"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -699,14 +699,14 @@
        "description": "only enable minimal output",
        "type": "boolean"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -782,14 +782,14 @@
        "description": "skill to print",
        "type": "string"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -875,14 +875,14 @@
        "description": "only enable minimal output",
        "type": "boolean"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -955,14 +955,14 @@
        "description": "only enable minimal output",
        "type": "boolean"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },
@@ -1052,14 +1052,14 @@
        "description": "Also synthesize '-debuginfo' packages (per reported package) and '-debugsource' packages (per component)",
        "type": "boolean"
       },
+      "unique-mockroot": {
+       "default": false,
+       "description": "use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently",
+       "type": "boolean"
+      },
       "verbose": {
        "default": false,
        "description": "enable verbose output",
-       "type": "boolean"
-      },
-      "without-lockfile": {
-       "default": false,
-       "description": "preview: track resolved upstream commits in generated config instead of lock files",
        "type": "boolean"
       }
      },

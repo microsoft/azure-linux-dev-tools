@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/testutils"
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
+	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/mock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,6 +34,38 @@ func setupTestLogger(logBuffer *bytes.Buffer) func() {
 	return func() {
 		slog.SetDefault(previousDefaultLogger)
 	}
+}
+
+func TestEnvMockRootContext(t *testing.T) {
+	env := testutils.NewTestEnv(t).Env
+	env.SetUniqueMockRoot(true, "render")
+
+	child := env.WithMockRootComponents("curl", "zlib")
+
+	worker, cancel := child.WithCancel()
+	defer cancel()
+
+	assert.Regexp(t, `^rndr-c_2-[a-z2-7]{6}$`, mock.NewRunner(worker, "/mock.cfg").UniqueExtension())
+	assert.Regexp(t, `^rndr-[a-z2-7]{6}$`, mock.NewRunner(env, "/mock.cfg").UniqueExtension())
+
+	env.SetUniqueMockRoot(false, "render")
+	assert.Empty(t, mock.NewRunner(env, "/mock.cfg").UniqueExtension())
+	assert.NotEmpty(t, mock.NewRunner(child, "/mock.cfg").UniqueExtension())
+}
+
+func TestEnvWithContext(t *testing.T) {
+	env := testutils.NewTestEnv(t).Env
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	child := env.WithContext(ctx)
+	assert.Equal(t, env.FS(), child.FS())
+	assert.Equal(t, env.Config(), child.Config())
+	cancel()
+
+	require.ErrorIs(t, child.Err(), context.Canceled)
+	require.NoError(t, env.Err())
 }
 
 func TestNewEnv(t *testing.T) {
@@ -176,6 +210,23 @@ func TestEnvWithCancel(t *testing.T) {
 	cancel()
 	require.Error(t, child.Err())
 	assert.NoError(t, original.Err())
+}
+
+func TestEnvComponentWithoutLockfile(t *testing.T) {
+	for _, global := range []bool{false, true} {
+		t.Run(strconv.FormatBool(global), func(t *testing.T) {
+			env := testutils.NewTestEnv(t)
+			if global {
+				env = testutils.NewTestEnvWithoutLockfile(t)
+			}
+
+			env.Config.LocklessComponents = map[string]bool{"rust-asyncband": true}
+
+			assert.True(t, env.Env.ComponentWithoutLockfile("rust-asyncband"))
+			assert.Equal(t, global, env.Env.ComponentWithoutLockfile("curl"))
+			assert.Equal(t, global, env.Env.WithoutLockfile())
+		})
+	}
 }
 
 func TestFixSuggestions(t *testing.T) {

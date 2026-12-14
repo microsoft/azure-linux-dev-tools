@@ -83,14 +83,14 @@ func TestSpecZeroValueUsesLegacyEditor(t *testing.T) {
 	assert.Equal(t, strings.Join(lines, "\n")+"\n", output.String())
 }
 
-func TestOpenSpecStructuralEditorDoesNotUseZeroValueFallback(t *testing.T) {
+func TestOpenSpecDefaultsToStructuralEditor(t *testing.T) {
 	input := strings.Join([]string{
 		"Name: main",
 		`%global hidden() \`,
 		"Name: macro-body",
 	}, "\n") + "\n"
 
-	specification, err := spec.OpenSpec(strings.NewReader(input), spec.WithEditor(spec.EditorStructural))
+	specification, err := spec.OpenSpec(strings.NewReader(input))
 	require.NoError(t, err)
 
 	var tags []string
@@ -173,8 +173,9 @@ func TestAddPatchEntry_EmptySpec(t *testing.T) {
 	require.NoError(t, err)
 
 	// Adding a patch entry to a minimal spec should succeed (creates Patch0 tag).
-	err = specFile.AddPatchEntry("", "fix-build.patch")
+	number, err := specFile.AddPatchEntry("", "fix-build.patch")
 	require.NoError(t, err)
+	assert.Equal(t, 0, number)
 
 	var buf bytes.Buffer
 	require.NoError(t, specFile.Serialize(&buf))

@@ -98,37 +98,38 @@ azldev component test COMPONENT [flags]
 ### Options
 
 ```
-      --guest string        SSH guest hostname or address (required for connect)
-  -h, --help                help for test
-  -i, --image-path string   Path to the qcow2 image under test
-      --key string          SSH private key file, relative to the project (required for connect)
-      --plan string         Absolute fmf plan name to run, overriding the catalog entry's 'tmt.plan'. Defaults to running every enabled plan tmt discovers in the test source. Required with '--provision virtual', since hardware export is resolved per-plan.
-      --port int            SSH port (connect only; 1..65535) (default 22)
-      --provision string    TMT provisioner: 'virtual' (default) uses QEMU; 'local' uses this Azure Linux 4 host; 'connect' uses SSH (default "virtual")
-  -r, --rpm strings         Local RPM to install before testing (required for virtual/local; may be repeated). Typically include the main package and -tests package.
-      --source-dir string   Run tmt straight from this local fmf tree instead of cloning the catalog 'source'. Accepts the output of either 'azldev component render' (with 'render.skip-file-filter = true') or 'azldev component prepare-sources'. Local inner-loop convenience; not used by cloud (TEE) runs.
-  -t, --test strings        Mapped TMT test name to run (may be repeated; defaults to all)
-      --user string         SSH user with passwordless sudo (required for connect)
-      --work-dir string     Parent for the reusable TMT venv and fresh retained test artifacts (default: current directory)
+      --guest string         SSH guest hostname or address (required for connect)
+  -h, --help[=true|false]    help for test
+  -i, --image-path string    Path to the qcow2 image under test
+      --key string           SSH private key file, relative to the project (required for connect)
+      --plan string          Absolute fmf plan name to run, overriding the catalog entry's 'tmt.plan'. Defaults to running every enabled plan tmt discovers in the test source. Required with '--provision virtual', since hardware export is resolved per-plan.
+      --port int             SSH port (connect only; 1..65535) (default 22)
+      --provision string     TMT provisioner: 'virtual' (default) uses QEMU; 'local' uses this Azure Linux 4 host; 'connect' uses SSH (default "virtual")
+  -r, --rpm strings          Local RPM to install before testing (required for virtual/local; may be repeated). Typically include the main package and -tests package.
+      --source-dir string    Run tmt straight from this local fmf tree instead of cloning the catalog 'source'. Accepts the output of either 'azldev component render' (with 'render.skip-file-filter = true') or 'azldev component prepare-sources'. Local inner-loop convenience; not used by cloud (TEE) runs.
+  -t, --test strings         Mapped TMT test name to run (may be repeated; defaults to all)
+      --test-source string   TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)
+      --user string          SSH user with passwordless sudo (required for connect)
+      --work-dir string      Parent for the reusable TMT venv and fresh retained test artifacts (default: current directory)
 ```
 
 ### Options inherited from parent commands
 
 ```
-  -y, --accept-all                accept all prompts
-      --color mode                output colorization mode {always, auto, never} (default auto)
-      --concurrency int           base concurrency limit (default: number of logical CPUs; minimum 1)
-      --config-file stringArray   additional TOML config file(s) to merge (may be repeated)
-  -n, --dry-run                   dry run only (do not take action)
-      --network-retries int       maximum number of attempts for network operations (minimum 1) (default 3)
-      --no-default-config         disable default configuration
-  -O, --output-format fmt         output format {csv, json, markdown, table} (default table)
-      --permissive-config         do not fail on unknown fields in TOML config files
-  -C, --project string            path to Azure Linux project
-  -q, --quiet                     only enable minimal output
-      --spec-editor editor        Select the RPM spec editor (legacy or experimental) (default legacy)
-  -v, --verbose                   enable verbose output
-      --without-lockfile          preview: track resolved upstream commits in generated config instead of lock files
+  -y, --accept-all[=true|false]          accept all prompts
+      --color mode                       output colorization mode {always, auto, never} (default auto)
+      --concurrency int                  base concurrency limit (default: number of logical CPUs; minimum 1)
+      --config-file stringArray          additional TOML config file(s) to merge (may be repeated)
+  -n, --dry-run[=true|false]             dry run only (do not take action)
+      --network-retries int              maximum number of attempts for network operations (minimum 1) (default 3)
+      --no-default-config[=true|false]   disable default configuration
+  -O, --output-format fmt                output format {csv, json, markdown, table} (default table)
+      --permissive-config[=true|false]   do not fail on unknown fields in TOML config files
+  -C, --project string                   path to Azure Linux project
+  -q, --quiet[=true|false]               only enable minimal output
+      --spec-editor editor               Select the RPM spec editor ('structural' or deprecated 'legacy') (default structural)
+      --unique-mockroot[=true|false]     use unique mock roots labeled with the action, components, and a random suffix (at most 24 characters); allows 'component build' to build multiple components concurrently
+  -v, --verbose[=true|false]             enable verbose output
 ```
 
 ### SEE ALSO

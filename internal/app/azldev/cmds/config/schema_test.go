@@ -103,6 +103,66 @@ func TestSchema_TestGroupMembersAreClosed(t *testing.T) {
 	assert.NotContains(t, props, "group", "test-group members must not expose group")
 }
 
+func TestSchema_TmtDistGitEnabledComponents(t *testing.T) {
+	schemaText, err := config.GenerateAzlDevTOMLJSONSchema()
+	require.NoError(t, err)
+
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal([]byte(schemaText), &schema))
+	defs := mustSchemaMap(t, schema["$defs"], "$defs")
+	root := mustSchemaMap(t, defs["ConfigFile"], "ConfigFile")
+	rootProps := mustSchemaMap(t, root["properties"], "ConfigFile properties")
+	tmt := mustSchemaMap(t, rootProps["tmt"], "tmt")
+	assert.Equal(t, "#/$defs/TmtDiscoveryConfig", tmt["$ref"])
+	discovery := mustSchemaMap(t, defs["TmtDiscoveryConfig"], "TmtDiscoveryConfig")
+	discoveryProps := mustSchemaMap(t, discovery["properties"], "TmtDiscoveryConfig properties")
+	distGit := mustSchemaMap(t, discoveryProps["dist-git"], "dist-git")
+	assert.Equal(t, "#/$defs/TmtDistGitConfig", distGit["$ref"])
+	distGitConfig := mustSchemaMap(t, defs["TmtDistGitConfig"], "TmtDistGitConfig")
+	props := mustSchemaMap(t, distGitConfig["properties"], "TmtDistGitConfig properties")
+	components := mustSchemaMap(t, props["enabled-components"], "enabled-components")
+	assert.Equal(t, "array", components["type"])
+	assert.Equal(t, true, components["uniqueItems"])
+	items := mustSchemaMap(t, components["items"], "enabled-components items")
+	assert.Equal(t, "string", items["type"])
+	assert.Equal(t, false, distGitConfig["additionalProperties"])
+}
+
+func TestSchema_ComponentTMT(t *testing.T) {
+	schemaText, err := config.GenerateAzlDevTOMLJSONSchema()
+	require.NoError(t, err)
+
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal([]byte(schemaText), &schema))
+	defs := mustSchemaMap(t, schema["$defs"], "$defs")
+	properties := func(name string) map[string]any {
+		def := mustSchemaMap(t, defs[name], name)
+
+		return mustSchemaMap(t, def["properties"], name+" properties")
+	}
+	tests := mustSchemaMap(t, properties("ComponentConfig")["tests"], "tests")
+	assert.Equal(t, "#/$defs/ComponentTestsConfig", tests["$ref"])
+	tmt := mustSchemaMap(t, properties("ComponentTestsConfig")["tmt"], "tmt")
+	assert.Equal(t, "#/$defs/ComponentTMTConfig", tmt["$ref"])
+
+	configDef := mustSchemaMap(t, defs["ComponentTMTConfig"], "ComponentTMTConfig")
+	assert.Equal(t, false, configDef["additionalProperties"])
+	assert.Empty(t, configDef["required"])
+
+	props := properties("ComponentTMTConfig")
+	kind := mustSchemaMap(t, props["kind"], "kind")
+	assert.Equal(t, "string", kind["type"])
+	assert.ElementsMatch(t, []string{"functional", "performance"}, kind["enum"])
+	capabilities := mustSchemaMap(t, props["required-capabilities"], "required-capabilities")
+	assert.Equal(t, "array", capabilities["type"])
+	assert.Equal(t, "string", mustSchemaMap(t, capabilities["items"], "capability")["type"])
+	assert.Equal(t, "string", mustSchemaMap(t, props["plan"], "plan")["type"])
+	source := mustSchemaMap(t, props["source"], "source")
+	assert.Equal(t, "#/$defs/GitSourceConfig", source["$ref"])
+	gitSource := mustSchemaMap(t, defs["GitSourceConfig"], "GitSourceConfig")
+	assert.ElementsMatch(t, []string{"git-url", "ref"}, gitSource["required"])
+}
+
 // mustSchemaMap asserts that value is a JSON object and returns it.
 func mustSchemaMap(t *testing.T, value any, name string) map[string]any {
 	t.Helper()

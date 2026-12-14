@@ -4,6 +4,7 @@
 package component
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/defers"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/localrepo"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/parmap"
 	"github.com/spf13/cobra"
 )
 
@@ -80,11 +82,11 @@ type ComponentBuildResults struct {
 	RPMs []RPMResult `json:"rpms" table:"-"`
 }
 
-func buildOnAppInit(app *azldev.App, parent *cobra.Command) {
-	parent.AddCommand(NewBuildCmd(cmdOptionsForApp(app)...))
+func buildOnAppInit(_ *azldev.App, parent *cobra.Command) {
+	parent.AddCommand(NewBuildCmd())
 }
 
-func NewBuildCmd(opts ...CmdOption) *cobra.Command {
+func NewBuildCmd() *cobra.Command {
 	// Fill out options defaults.
 	options := &ComponentBuildOptions{
 		BuildEnvPolicy: BuildEnvPreserveOnFailure,
@@ -104,6 +106,12 @@ are placed in structured subdirectories under the project output directory:
   out/srpms/           - source RPMs (SRPMs)
   out/rpms/            - binary RPMs with no channel configured (or channel="none")
   out/rpms/<channel>/  - binary RPMs moved to their configured publish channel subdirectory
+
+For lockless components, build instead extracts committed rendered dist-git
+history using git-filter-repo, downloads lookaside sources, and builds the SRPM
+with mock's rpmautospec plugin (mock 5.3+). Uncommitted rendered changes are
+ignored. '--without-git' and '--rpmdev-bumpspec' are unsupported for lockless
+components. '--no-check' skips the binary build's package checks normally.
 
 The publish channel for each package is resolved from the project's package
 configuration (package groups and per-component overrides). See 'azldev package'
@@ -132,7 +140,7 @@ builds can consume.`,
 		ValidArgsFunction: components.GenerateComponentNameCompletions,
 	}
 
-	addComponentFilterOptions(cmd, &options.ComponentFilter, newCmdOptions(opts...))
+	addComponentFilterOptions(cmd, &options.ComponentFilter)
 	cmd.Flags().BoolVarP(&options.ContinueOnError, "continue-on-error", "k", false,
 		"Continue building when some components fail")
 	cmd.Flags().BoolVar(&options.NoCheck, "no-check", false, "Skip package %check tests")
@@ -201,6 +209,15 @@ func BuildComponents(
 		return nil, fmt.Errorf("failed to create work dir factory:\n%w", err)
 	}
 
+	// Unique mock roots make concurrent builds safe. Publishing to a local repo requires
+	// builds to complete in order (later components may depend on earlier ones, and
+	// publishing mutates shared repo metadata), so it stays sequential.
+	if env.UniqueMockRootEnabled() && options.LocalRepoWithPublishPath == "" && components.Len() > 1 {
+		return buildComponentsConcurrently(env, components, workDirFactory, options)
+	}
+
+	env = env.WithMockRootComponents(components.Names()...)
+
 	mockProcessor := createBuildMockProcessor(env)
 	defer destroyMockProcessor(env, mockProcessor)
 
@@ -223,12 +240,86 @@ func BuildComponents(
 	return results, err
 }
 
+// buildComponentsConcurrently builds the components in parallel, each with its own
+// mock root and mock processor. Results are returned in input order.
+func buildComponentsConcurrently(
+	env *azldev.Env,
+	comps *components.ComponentSet,
+	workDirFactory *workdir.Factory,
+	options *ComponentBuildOptions,
+) ([]ComponentBuildResults, error) {
+	workerEnv, cancel := env.WithCancel()
+	defer cancel()
+
+	progressEvent := env.StartEvent("Building components", "count", comps.Len())
+	defer progressEvent.End()
+
+	type buildOutcome struct {
+		results ComponentBuildResults
+		err     error
+	}
+
+	allComponents := comps.Components()
+	total := int64(len(allComponents))
+
+	outcomes := parmap.Map(
+		workerEnv,
+		env.CPUBoundConcurrency(),
+		allComponents,
+		func(done, _ int) { progressEvent.SetProgress(int64(done), total) },
+		func(_ context.Context, component components.Component) buildOutcome {
+			// workerEnv (captured) carries the cancellation context.
+			//nolint:contextcheck // env carries the ctx
+			componentResults, buildErr := BuildComponent(workerEnv, component, workDirFactory, options)
+			if buildErr != nil {
+				buildErr = fmt.Errorf("failed to build %q:\n%w", component.GetName(), buildErr)
+
+				if !options.ContinueOnError {
+					cancel()
+				}
+			}
+
+			return buildOutcome{results: componentResults, err: buildErr}
+		},
+	)
+
+	results := make([]ComponentBuildResults, 0, len(outcomes))
+
+	var err error
+
+	cancelled := false
+
+	for _, outcome := range outcomes {
+		if outcome.Cancelled {
+			cancelled = true
+
+			continue
+		}
+
+		err = errors.Join(err, outcome.Value.err)
+
+		results = append(results, outcome.Value.results)
+	}
+
+	if ctxErr := env.Err(); ctxErr != nil {
+		err = errors.Join(err, ctxErr)
+	}
+
+	if cancelled && err == nil {
+		err = errors.New("component builds cancelled before completion")
+	}
+
+	return results, err
+}
+
 func BuildComponent(
 	env *azldev.Env,
 	component components.Component,
 	workDirFactory *workdir.Factory,
 	options *ComponentBuildOptions,
 ) (ComponentBuildResults, error) {
+	env = env.WithMockRootComponents(component.GetName())
+
 	mockProcessor := createBuildMockProcessor(env)
 	defer destroyMockProcessor(env, mockProcessor)
 
@@ -242,6 +333,12 @@ func buildComponent(
 	mockProcessor *sources.MockProcessor,
 	options *ComponentBuildOptions,
 ) (results ComponentBuildResults, err error) {
+	env = env.WithMockRootComponents(component.GetName())
+
+	if env.ComponentWithoutLockfile(component.GetName()) {
+		return buildLocklessComponent(env, component, workDirFactory, options)
+	}
+
 	// Resolve the effective distro for this component before creating the source manager.
 	distro, err := sourceproviders.ResolveDistro(env, component)
 	if err != nil {
@@ -267,7 +364,10 @@ func buildComponent(
 	// Clean up the build environment before we return (unless we were asked not to do so).
 	defer defers.HandleDeferError(func() error {
 		if !options.BuildEnvPolicy.ShouldPreserve(err == nil) {
-			return buildEnv.Destroy(env)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(env), mockProcessorCleanupTimeout)
+			defer cancel()
+
+			return buildEnv.Destroy(env.WithContext(ctx))
 		}
 
 		return nil
@@ -275,7 +375,7 @@ func buildComponent(
 
 	var preparerOpts []sources.PreparerOption
 	if !options.WithoutGitRepo {
-		preparerOpts = append(preparerOpts, gitRepoPreparerOptions(env, distro)...)
+		preparerOpts = append(preparerOpts, gitRepoPreparerOptions(env, distro, component.GetName())...)
 	}
 
 	if options.RPMDevBumpspec {
@@ -305,16 +405,11 @@ func buildComponent(
 		allLocalRepoPaths = append(allLocalRepoPaths, options.LocalRepoWithPublishPath)
 	}
 
-	results, err = buildComponentUsingBuilder(
+	return buildComponentUsingBuilder(
 		env, component, builder, allLocalRepoPaths,
 		options.SourcePackageOnly, options.NoCheck,
 		options.LocalRepoWithPublishPath,
 	)
-	if err != nil {
-		return results, err
-	}
-
-	return results, nil
 }
 
 func buildComponentUsingBuilder(
