@@ -38,6 +38,11 @@ This document provides guidelines for writing and maintaining tests within the A
 - Use `mage scenarioUpdate` when test expectations change and snapshots need updating
 - Use existing test helpers in `scenario/internal/cmdtest`
 
+Scenario mock chroots use the Azure Linux 4.0 production `base` and `builddeps`
+repositories. The initial package list follows Azure Linux's
+`distro/mock/azl4/azurelinux-4.0.tpl`. Fedora remains an upstream source
+provider for component tests, not a source of packages for the mock chroot.
+
 The container harness builds the selected Dockerfile for each container request.
 Each request gets a unique image tag so parallel tests and
 packages cannot replace each other's image references. A matching unique build

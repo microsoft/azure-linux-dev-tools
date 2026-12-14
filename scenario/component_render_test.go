@@ -324,8 +324,8 @@ func TestRenderRefusesOverwriteWithoutForce(t *testing.T) {
 
 // TestRenderSpecWithUndefinedMacros verifies that a spec using macros not available
 // on the host (like %gometa for golang packages) renders successfully via mock.
-// The mock chroot has all ecosystem macro packages (go-srpm-macros, etc.) available
-// via @buildsys-build, so rpmautospec and spectool succeed where host tools would fail.
+// The mock chroot gets source-stage macro packages (go-srpm-macros, etc.) through
+// azurelinux-rpm-config, so rpmautospec and spectool succeed where host tools would fail.
 func TestRenderSpecWithUndefinedMacros(t *testing.T) {
 	t.Parallel()
 
