@@ -106,6 +106,34 @@ func TestOverlayMetadataSkillDocument(t *testing.T) {
 	assert.Contains(t, doc, "git diff build/specs/")
 }
 
+func TestOverlaysSkillDocumentsPatchApplicationGuidance(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		t.Run(fmt.Sprintf("withoutLockfile=%t", withoutLockfile), func(t *testing.T) {
+			doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-overlays", testParams())
+			require.NoError(t, err)
+
+			doc = strings.Join(strings.Fields(doc), " ")
+			assert.Contains(t, doc, "`rpmspec --parse <rendered-spec>` in the target build environment")
+			assert.Contains(t, doc, "Inspect the expanded `%prep` commands and patch references")
+			assert.Contains(t, doc, "not an exhaustive list of permitted solutions")
+			assert.Contains(t, doc, "report the limitation; do not conclude that application is absent")
+			assert.Contains(t, doc, "Successful parsing does not execute preparation")
+			assert.Contains(t, doc, "Re-parse after editing and validate source preparation")
+			assert.Contains(t, doc, "`patch-add` registers the patch; it does not edit application commands")
+			assert.Contains(t, doc, "Verify patch selection, application count, options")
+			assert.Contains(t, doc, "Leave existing patch application commands and strip levels unchanged")
+			assert.Contains(t, doc, "If you split automatic patch application by adding `-N` to `%autosetup`")
+			assert.Contains(t, doc, "original strip level to the newly introduced `%autopatch` command for existing patches")
+			assert.Contains(t, doc, "a strip level on `%autosetup -N` is not inherited by a later `%autopatch`")
+			assert.Contains(t, doc, "Use the new patch's required strip level")
+			assert.Contains(t, doc, "Patch11 requires `-p1`")
+			assert.Contains(t, doc, "# Before %autosetup -p2 # After %autosetup -N -p2 %autopatch -p2 -M 10 %autopatch -p1 11")
+			assert.Contains(t, doc, "`patch-remove` leaves application commands unchanged")
+			assert.Contains(t, doc, "`-m`/`-M` bounds only if needed, not automatically")
+		})
+	}
+}
+
 func TestSkillDocumentUsesBindings(t *testing.T) {
 	params := testParams()
 	params.Bindings = agentskill.Bindings{

@@ -493,11 +493,6 @@ The `patch-add` overlay copies a patch file into the component's sources and reg
 in the spec. If the spec has a `%patchlist` section, the filename is appended there; otherwise,
 a `PatchN` tag is added with the next available number.
 
-When the structural editor adds a `PatchN` tag, an info-level log reports the patch
-filename and assigned number. No number is reported for `%patchlist` entries or
-the legacy editor. This does not add a `%patch` application line; specs that apply
-patches explicitly still need that line in `%prep`.
-
 ```toml
 [[components.mypackage.overlays]]
 type = "patch-add"
@@ -514,6 +509,74 @@ source = "patches/0001-upstream-fix.patch"
 file = "fix-upstream-bug.patch"
 description = "Rename upstream patch for clarity"
 ```
+
+#### Patch registration and application
+
+`patch-add` copies the patch into the component's sources and registers it in the spec.
+It does **not** add or update patch application commands. Registration alone does not
+guarantee that the patch will be applied.
+
+Inspect the complete source-preparation workflow before choosing how to apply a new patch.
+After registering the patch, run `rpmspec --parse <rendered-spec>` in the target build
+environment, using the build's RPM version, distro macros, architecture, macro definitions,
+and build conditions. Make referenced sources and patches available at the configured paths.
+Inspect the expanded `%prep` commands and patch references to determine whether the new
+patch is selected, where it is applied, and which options it receives. Do not merely search
+for literal `%patch` or `%autopatch` lines: macros can expand into shell commands, and
+custom helpers, loops, or runtime conditions may require further inspection.
+
+If application is missing or incorrect, make the smallest suitable overlay change.
+The following patterns are examples and pitfalls, not an exhaustive list of solutions.
+Choose another approach when the inspected workflow requires it.
+
+If parsing fails because dependencies, macros, or referenced files are missing, report
+the limitation rather than concluding that application is absent. Successful parsing
+does not execute preparation or prove successful or exactly-once patch application.
+Re-parse after editing and validate source preparation in the target environment when
+feasible; report any remaining uncertainty.
+
+| Existing workflow | Guidance |
+| --- | --- |
+| `%autosetup` without `-N`, or unbounded `%autopatch` | Usually applies newly registered patches automatically; avoid adding a duplicate application. |
+| `%autosetup -N`, or `%setup` | Does not itself apply patches. Check for later application before adding a command. |
+| Individual `%patch -P N`, `%patch N`, or legacy `%patchN` directives | Add an explicit command if the new patch is not otherwise selected. Prefer `%patch -P N` where supported. |
+| `%autopatch -m`/`-M` ranges or positional lists such as `%autopatch 1 4 6` | The assigned number may be excluded or fall in a range reserved for another distro or source tree. |
+| Multiple source archives, directory changes, or deferred vendor extraction | Apply only after the target files exist, in the intended directory and conditional scope. |
+| `%autosetup -S git`, `git_am`, or another backend | Preserve backend behavior and patch-format requirements. |
+| `%forgeautosetup`, `%goprep`, custom helpers, or declarative `BuildSystem:` | May apply patches implicitly, even without an explicit `%prep`; inspect their expansion or implementation. |
+
+For a conventional unified diff with `a/` and `b/` path prefixes, an explicit application
+command commonly takes this form:
+
+```spec
+%patch -P N -p1
+```
+
+Replace `N` with the actual assigned number. Choose the strip level from the patch paths;
+`-p1` is not universal. Preserve any required directory, backup, or other application
+options, for example:
+
+```spec
+%patch -P N -p1 -d %{name}/certs
+```
+
+When the structural editor registers a `PatchN` tag, its info-level log reports the patch
+filename and assigned number. No number is reported for `%patchlist` entries or the
+legacy editor. Do not assume the number from the patch filename or hard-code it without
+checking the rendered spec. `%patchlist`, unnumbered `Patch:` tags, conditional declarations,
+and macro-generated declarations need particular care.
+
+Use a separate spec overlay to add or adjust application commands:
+
+- Use `spec-append-lines` only when the end of `%prep` is the correct directory, ordering,
+  and conditional scope.
+- Otherwise, use a narrowly anchored `spec-search-replace` overlay at a deliberate
+  insertion point.
+- If the patch must use a particular number, the existing explicit alternative is
+  `file-add` plus `spec-insert-tag` for its `PatchN` declaration. Check for number
+  collisions and the intended application range.
+- Do not broadly convert `%setup` to `%autosetup` or append an unbounded `%autopatch`
+  merely to apply one new patch; doing so may apply other patches unintentionally.
 
 ### Removing a Patch
 
@@ -537,11 +600,16 @@ file = "CVE-*.patch"
 description = "Remove CVE patches that are now upstream"
 ```
 
-> **Note:** `patch-remove` does not remove `%patchN` application lines from `%prep`.
-> If the spec uses individual `%patch` directives rather than `%autosetup`, you may need
-> a `spec-search-replace` overlay to remove those lines as well. Similarly, `%autopatch`
-> has `-m` and `-M` options referencing specific patch numbers and will need targeted
-> adjustments.
+`patch-remove` does not update application commands.
+
+Remove individual `%patch -P N`, `%patch N`, or legacy `%patchN` commands for deleted
+patches. Also review positional `%autopatch` lists, custom helpers, and direct references
+such as `%{PATCHN}`. Use narrowly anchored `spec-search-replace` overlays to adjust these
+commands where needed.
+
+Review `%autopatch -m`/`-M` bounds, but change them **only when needed** to preserve the
+intended selection of remaining patches. Removing a patch does not inherently require
+changing numeric range boundaries.
 
 > **Limitation:** `patch-add` auto-assigns PatchN numbers by scanning existing numeric
 > `PatchN` tags. Macro-based tag numbering (e.g., `Patch%{n}`) is not expanded and may
