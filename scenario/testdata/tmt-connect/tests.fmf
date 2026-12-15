@@ -1,0 +1,21 @@
+/pass:
+  require: [jq]
+  test: |
+    set -eu
+    . "$TMT_TREE/helper.sh"
+    echo private-output > "$TMT_TEST_DATA/private.log"
+    chmod 0600 "$TMT_TEST_DATA/private.log"
+    test "$(stat -c '%u:%a' "$TMT_TEST_DATA/private.log")" = 0:600
+    echo connect-pass-stdout
+    echo connect-pass-stderr >&2
+    echo pass >>/home/tester/executed
+/fail:
+  test: |
+    echo fail >>/home/tester/executed
+    echo controlled-connect-failure
+    exit 1
+/error:
+  test: |
+    echo error >>/home/tester/executed
+    echo controlled-connect-error
+    exit 2

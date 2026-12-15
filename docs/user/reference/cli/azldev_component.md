@@ -54,6 +54,6 @@ components defined in the project configuration.
 * [azldev component query](azldev_component_query.md)	 - Query info from locally rendered component specs
 * [azldev component refresh-upstream-commit](azldev_component_refresh-upstream-commit.md)	 - Resolve and record upstream commits for components
 * [azldev component render](azldev_component_render.md)	 - Render post-overlay specs and sidecar files to a checked-in directory
-* [azldev component test](azldev_component_test.md)	 - Run a component's TMT tests in a local QEMU VM
+* [azldev component test](azldev_component_test.md)	 - Run a component's TMT tests in a VM, on this host, or over SSH
 * [azldev component update](azldev_component_update.md)	 - Resolve and lock source identities for components
 
