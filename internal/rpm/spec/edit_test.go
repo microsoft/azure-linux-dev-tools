@@ -6,6 +6,7 @@ package spec_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -658,26 +659,96 @@ Name: value
 }
 
 func TestUpdateExistingTagUpdatesRepeatedConditionalTags(t *testing.T) {
-	specFile, err := spec.OpenSpec(strings.NewReader(`Name: example
-%if 0
-Release: 1
-%else
-Release: 2
-%endif
-`), spec.WithEditor(spec.EditorStructural))
-	require.NoError(t, err)
+	for _, editor := range []spec.EditorMode{spec.EditorLegacy, spec.EditorStructural} {
+		t.Run(string(editor), func(t *testing.T) {
+			for _, formatting := range []struct {
+				name     string
+				preserve bool
+			}{{name: "default"}, {name: "preserved", preserve: true}} {
+				t.Run(formatting.name, func(t *testing.T) {
+					for _, method := range []string{"update", "set"} {
+						t.Run(method, func(t *testing.T) {
+							input := []string{
+								"Name: example", "%if 0", "release:        1", "%else", "Release:\t 2", "%endif",
+							}
 
-	require.NoError(t, specFile.UpdateExistingTag("", "Release", "3%{?dist}"))
+							options := []spec.OpenOption{spec.WithEditor(editor)}
+							if formatting.preserve {
+								options = append(options, spec.WithPreservedReleaseFormatting())
+							}
 
-	var actual bytes.Buffer
-	require.NoError(t, specFile.Serialize(&actual))
-	assert.Equal(t, `Name: example
-%if 0
-Release: 3%{?dist}
-%else
-Release: 3%{?dist}
-%endif
-`, actual.String())
+							specFile, err := spec.OpenSpec(strings.NewReader(strings.Join(input, "\n")+"\n"), options...)
+							require.NoError(t, err)
+
+							if method == "update" {
+								err = specFile.UpdateExistingTag("", "Release", "3%{?dist}")
+							} else {
+								err = specFile.SetTag("", "Release", "3%{?dist}")
+							}
+
+							require.NoError(t, err)
+
+							var actual bytes.Buffer
+							require.NoError(t, specFile.Serialize(&actual))
+
+							input[2], input[4] = "Release: 3%{?dist}", "Release: 3%{?dist}"
+							if formatting.preserve {
+								input[2], input[4] = "release:        3%{?dist}", "Release:\t 3%{?dist}"
+							}
+
+							assert.Equal(t, strings.Join(input, "\n")+"\n", actual.String())
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestUpdateExistingTagFuncUpdatesEachTag(t *testing.T) {
+	errUpdate := errors.New("update failed")
+
+	for _, editor := range []spec.EditorMode{spec.EditorLegacy, spec.EditorStructural} {
+		t.Run(string(editor), func(t *testing.T) {
+			input := []string{
+				"Name: example", "%if 0", "Release:        1", "%else", "Release:\t 2.%{snap}", "%endif",
+			}
+
+			specFile, err := spec.OpenSpec(strings.NewReader(strings.Join(input, "\n")+"\n"),
+				spec.WithEditor(editor), spec.WithPreservedReleaseFormatting())
+			require.NoError(t, err)
+
+			releases, err := specFile.GetTags("", "Release")
+			require.NoError(t, err)
+			assert.Equal(t, []string{"1", "2.%{snap}"}, releases)
+
+			var seen []string
+
+			require.NoError(t, specFile.UpdateExistingTagFunc("", "Release", func(current string) (string, error) {
+				seen = append(seen, current)
+
+				return "1" + current, nil
+			}))
+			assert.Equal(t, []string{"1", "2.%{snap}"}, seen)
+
+			var actual bytes.Buffer
+			require.NoError(t, specFile.Serialize(&actual))
+
+			input[2], input[4] = "Release:        11", "Release:\t 12.%{snap}"
+			assert.Equal(t, strings.Join(input, "\n")+"\n", actual.String())
+
+			err = specFile.UpdateExistingTagFunc("", "Release", func(string) (string, error) {
+				return "", errUpdate
+			})
+			require.ErrorIs(t, err, errUpdate)
+
+			_, err = specFile.GetTags("", "Epoch")
+			require.ErrorIs(t, err, spec.ErrNoSuchTag)
+			require.ErrorIs(t, specFile.UpdateExistingTagFunc("", "Epoch", func(string) (string, error) {
+				return "1", nil
+			}), spec.ErrNoSuchTag)
+		})
+	}
 }
 
 func TestRemoveTag(t *testing.T) {
@@ -1432,7 +1503,8 @@ Test
 				specFile, err := spec.OpenSpec(strings.NewReader(test.input), editorOptions...)
 				require.NoError(t, err)
 
-				require.NoError(t, specFile.AddPatchEntry("", "new.patch"))
+				_, err = specFile.AddPatchEntry("", "new.patch")
+				require.NoError(t, err)
 
 				actualOutput := new(bytes.Buffer)
 
@@ -2310,6 +2382,73 @@ func TestRemovePatchEntry(t *testing.T) {
 	}
 }
 
+func TestAddPatchEntryAssignedNumber(t *testing.T) {
+	tests := []struct {
+		name        string
+		lines       []string
+		packageName string
+		wantNumber  int
+		wantError   bool
+	}{
+		{
+			name:       "first patch is zero",
+			lines:      []string{"Name: example"},
+			wantNumber: 0,
+		},
+		{
+			name:       "uses highest number rather than patch count",
+			lines:      []string{"Name: example", "Patch12: last.patch", "Patch2: first.patch"},
+			wantNumber: 13,
+		},
+		{
+			name:       "patchlist has no explicitly assigned number",
+			lines:      []string{"Name: example", "Patch12: old.patch", "", "%patchlist", "existing.patch"},
+			wantNumber: -1,
+		},
+		{
+			name:        "failed registration has no assigned number",
+			lines:       []string{"Name: example", "Patch12: old.patch"},
+			packageName: "missing",
+			wantNumber:  -1,
+			wantError:   true,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			specFile, err := spec.OpenSpec(
+				strings.NewReader(strings.Join(testCase.lines, "\n")+"\n"), spec.WithEditor(spec.EditorStructural))
+			require.NoError(t, err)
+
+			number, err := specFile.AddPatchEntry(testCase.packageName, "new.patch")
+			assert.Equal(t, testCase.wantNumber, number)
+
+			if testCase.wantError {
+				require.ErrorIs(t, err, spec.ErrSectionNotFound)
+
+				return
+			}
+
+			require.NoError(t, err)
+
+			var actual bytes.Buffer
+			require.NoError(t, specFile.Serialize(&actual))
+
+			if number < 0 {
+				assert.Contains(t, actual.String(), "%patchlist\nexisting.patch\nnew.patch")
+			} else {
+				value, err := specFile.GetTag("", fmt.Sprintf("Patch%d", number))
+				require.NoError(t, err)
+				assert.Equal(t, "new.patch", value)
+
+				nextNumber, err := specFile.AddPatchEntry("", "next.patch")
+				require.NoError(t, err)
+				assert.Equal(t, number+1, nextNumber)
+			}
+		})
+	}
+}
+
 func TestPatchlistEditsApplyToRepeatedSections(t *testing.T) {
 	input := `Name: example
 %if 0
@@ -2324,7 +2463,9 @@ old.patch
 	t.Run("add", func(t *testing.T) {
 		specFile, err := spec.OpenSpec(strings.NewReader(input), spec.WithEditor(spec.EditorStructural))
 		require.NoError(t, err)
-		require.NoError(t, specFile.AddPatchEntry("", "new.patch"))
+		number, err := specFile.AddPatchEntry("", "new.patch")
+		require.NoError(t, err)
+		assert.Equal(t, -1, number)
 
 		var actual bytes.Buffer
 		require.NoError(t, specFile.Serialize(&actual))

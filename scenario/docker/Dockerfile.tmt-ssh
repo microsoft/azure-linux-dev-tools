@@ -1,0 +1,12 @@
+FROM mcr.microsoft.com/azurelinux/core:4@sha256:5fe1ccf3c0baa742722f225ba3bf3500ada81ece86dec4e8f2929cc5da642f33
+
+RUN tdnf -y install openssh-server rsync sudo shadow-utils && tdnf clean all \
+    && useradd -m tester \
+    && passwd -d tester \
+    && mkdir -p /etc/sudoers.d /run/sshd /home/tester/.ssh \
+    && echo 'tester ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/tester \
+    && chmod 0440 /etc/sudoers.d/tester \
+    && chown -R tester:tester /home/tester/.ssh \
+    && chmod 0700 /home/tester/.ssh
+
+CMD ["/bin/bash", "-ec", "ssh-keygen -A; exec /usr/sbin/sshd -D -e -p 2222 -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o PermitRootLogin=no"]

@@ -1,3 +1,6 @@
 summary: Verify the probe candidate on an unmodified Azure Linux 4 guest
 test: bash test.sh
 duration: 5m
+restart-on-exit-code: [75]
+restart-max-count: 1
+restart-with-reboot: true

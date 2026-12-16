@@ -5,15 +5,15 @@ package component
 
 // Required-package presets for the shared MockProcessor.
 //
-// Render needs rpmautospec (macro expansion), rpmdevtools (spectool), and git
+// Locked render needs rpmautospec (macro expansion), rpmdevtools (spectool), and git
 // (required for rpmautospec to read commit history). python3-click is required
 // by rpmautospec but not declared as an RPM dependency. Ecosystem macro
-// packages (go-srpm-macros, etc.) are already present via @buildsys-build →
-// azurelinux-rpm-config.
+// packages (go-srpm-macros, etc.) are provided by azurelinux-rpm-config
+// in the Azure Linux build root.
 //
 // Query needs rpm-build for the `rpmspec` binary. It's typically already
-// pulled in via @buildsys-build, but we install it explicitly so we don't
-// depend on a particular buildgroup composition.
+// present in the build root, but we install it explicitly so we don't
+// depend on a particular mock configuration.
 func mockPackagesForRender() []string {
 	return []string{"rpmautospec", "rpmdevtools", "git", "python3-click"}
 }

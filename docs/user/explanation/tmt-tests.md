@@ -104,7 +104,7 @@ packages whose upstream dist-git already ships `plans/`/`tests/`), `azldev
 component test` still needs a test source to run: pass `--source-dir` pointed
 at a local fmf tree (see below). Without a catalog entry **and** without
 `--source-dir`, the command fails outright — there is no implicit default
-source to fall back to. When `plan` is omitted **and `--provision local` is
+source to fall back to. When `plan` is omitted **and `--provision local` or `connect` is
 used**, tmt discovers and runs every enabled plan it finds — the same default
 Fedora's own Testing Farm uses (`tmt plan ls --filter enabled:true`, not a fixed
 name) — instead of guessing one. `--provision virtual` (the default) always
@@ -117,11 +117,101 @@ At runtime [`azldev component test`](../reference/cli/azldev_component_test.md)
 either clones `source@ref`, or (with `--source-dir`) runs straight from a local
 fmf tree instead — the output of either `azldev component render` (with
 `render.skip-file-filter = true`) or `azldev component prepare-sources`. Either
-way, it provisions the supplied image with TMT's virtual (QEMU/testcloud) or
-local provisioner, installs the candidate RPMs passed via `--rpm`, and executes
+way, it uses TMT's virtual (QEMU/testcloud), local, or connect (SSH)
+provisioner, installs any candidate RPMs passed via `--rpm`, and executes
 the selected plan(s). **The plan's own `discover` step then decides where the
 tests come from** — azldev does not model that; it only pins (or locally
 materializes) the plan's repo.
+
+### Guest firewall setup
+
+Virtual runs configure firewalld in the disposable guest without disabling it
+or changing the base image or host firewall. For cloud-init guests, azldev allows
+SSH and, with session-mode networking, guest TCP port 10022. The pinned
+testcloud 0.13.0 uses that separate HTTP endpoint to check readiness before SSH;
+its QEMU forward listens only on the host's loopback address (`127.0.0.1`).
+System-mode networking does not need the readiness-port allowance.
+
+The SSH allowance is runtime-only. The session-mode readiness rule is saved
+in the disposable guest before azldev opens the runtime port. This way, azldev
+does not open the runtime port if saving the rule fails, and firewalld restores
+a saved rule after a hard reboot. If `firewall-cmd` is absent or
+firewalld reports that it is not running, setup logs the condition and skips the
+rules without starting the firewall. Other state-query failures and failed rule
+updates produce errors in the guest's cloud-init output.
+
+### One mapping per package
+
+A package may have zero or one TMT mapping in metadata: either dist-git or
+external, not both. Inline declarations and catalog references (including group
+members) count together after inheritance. Multiple external mappings are also
+rejected, even if they use the same repository. One mapping may still run many
+FMF plans and tests. Other test frameworks are unaffected.
+
+### Developer runs without a mapping
+
+A developer can clone a test repository manually and run a plan without adding
+any package test mapping. For example, from a configured distro project with a
+`hostname` component:
+
+```sh
+git clone https://src.fedoraproject.org/tests/hostname.git ./manual-hostname-tests
+azldev component test hostname \
+  --source-dir "$PWD/manual-hostname-tests" \
+  --plan /plans/all \
+  --image /absolute/path/to/azurelinux.qcow2 \
+  --rpm /absolute/path/to/hostname.rpm
+```
+
+Use a plan that exists in the cloned FMF tree. `--source-dir` supplies the tree
+directly, so azldev does not clone a catalog source. `--plan` selects the plan
+even when the package has no mapping, and overrides the mapped plan when one
+exists. Keep the source tree separate from azldev's work directory. On an Azure
+Linux 4 host, `--provision local` can replace `--image`. Local and connect
+provisioners allow omitting `--plan` to discover all enabled plans.
+
+### Existing SSH guests: `--provision connect`
+
+Connect runs against an existing guest without creating an image or managing
+the guest lifecycle. Use a disposable guest: preparation and tests modify it.
+Supply `--guest`, `--user`, and `--key` explicitly; `--port` defaults to 22
+and accepts 1–65535. Use a non-root SSH account with passwordless sudo:
+azldev passes TMT's `--become` for preparation and execution. The key must be
+a regular file; relative key paths resolve against the project directory.
+`--image-path` is rejected, and connection flags are rejected by other provisioners.
+
+```bash
+export TMT_SSH_STRICT_HOST_KEY_CHECKING=yes
+export TMT_SSH_USER_KNOWN_HOSTS_FILE=/absolute/path/to/known_hosts
+export TMT_SSH_BATCH_MODE=yes
+export TMT_SSH_CONNECT_TIMEOUT=30
+azldev component test example --provision connect \
+  --guest 127.0.0.1 --port 22429 --user tester --key ./test-key \
+  --source-dir ./test-tree --work-dir /var/tmp/azldev-connect -O json
+```
+
+TMT's native rsync transfer copies the absolute work path to the same path on
+the guest as the unprivileged SSH user. That user must be able to create and
+write the directory there; normally choose a path under `/var/tmp`, as above.
+A host work directory under `/home/<host-user>` can fail with permission denied
+if the SSH user cannot create that path on the guest. `--become` does not elevate
+this transfer.
+
+Populate the known-hosts file with a verified host key before running; for a
+non-default port its entry uses `[127.0.0.1]:22429`. azldev inherits the caller's
+`TMT_SSH_*` environment unchanged, so TMT can override its default SSH options.
+Use these environment settings rather than relying on plan-level SSH options
+to override host-key policy. Connect prepends its artifact plugin to the caller's
+`TMT_PLUGINS` search path. Before each pull, the plugin uses `sudo setfacl` to
+grant the SSH user read and traversal access to the collected files and directories,
+including private root-owned test output. These ACLs remain on the guest.
+
+Candidate `--rpm` files are optional **only for connect**. If supplied, TMT copies
+and installs them in an inserted prepare step, just as for virtual/local.
+Without them, azldev inserts no RPM-install step. The plan's normal preparation
+(including `require`/`recommend` dependencies), execution durations, and reporting
+remain TMT's responsibility. Connect uses the same JSON results, retained logs,
+JUnit reports, and failure handling described below.
 
 ### Candidate RPMs: `--rpm` (loose files) vs. build repos
 
@@ -144,6 +234,59 @@ The same technique works locally: `createrepo_c` the built RPMs, then
 `dnf --repofrompath=cand,/absolute/path/to/repo --setopt=cand.priority=1 upgrade '<pkg>*'`
 (dnf accepts a local directory as the `--repofrompath` baseurl) resolves conflicts
 for you instead of a hand-rolled `--rpm` filter.
+
+## Structured reports and diagnostic files
+
+Use JSON output to locate retained reports and logs:
+
+```bash
+azldev component test example --provision virtual \
+  --image-path ./image.qcow2 --rpm ./example.rpm --plan /plans/smoke \
+  --work-dir ./test-artifacts -O json >artifacts.json
+status=$?
+```
+
+The output lists attempted catalog entries; execution stops at the first failure.
+JSON and CSV keep diagnostics on stderr. Example (paths are illustrative):
+
+```json
+[
+  {
+    "test": "smoke",
+    "exitCode": 0,
+    "artifactDir": "/work/test-artifacts/azldev-test-123",
+    "junit": ["001-smoke/native/plans/smoke/report/azldev-junit/junit.xml"]
+  }
+]
+```
+
+`artifactDir` is a fresh directory containing `setup.log`, each invocation's
+`runner.log`, and its native TMT run directory. JUnit paths are relative to it;
+copy the whole directory to retain diagnostics outside a container. Test-created
+payloads may retain restrictive permissions; report discovery does not change them.
+Discovery is best-effort: unreadable or invalid artifact paths produce warnings
+and are omitted, without changing the command's execution result.
+It matches the `report/azldev-junit/junit.xml` path suffix, not report provenance:
+test data or copied sources containing the same layout can also appear in `junit`.
+Consumers publishing these files should account for that limitation; discovery
+does not override TMT's exit status.
+
+TMT's native JUnit reporter is added without replacing existing reporters.
+Its default mapping is lossy (`info` becomes skipped; `warn` and `pending`
+become errors); native results and detailed logs remain in the artifact directory.
+Early failures or interruption can leave no JUnit. Available artifacts are
+returned alongside the command error, not reconstructed after execution.
+
+azldev exits **0 on success, 1 on failure**, including TMT's all-skipped and
+no-results exits. `exitCode` records the native TMT value, or `null` before
+startup/on signal termination. Capture/output failures can fail azldev even if
+TMT exited zero. Validation can fail before any artifact row exists.
+
+`--dry-run` previews commands without execution or artifact creation; rows have
+an empty directory/report list and null exit code. Cancellation bounds waiting
+for inherited output pipes, not guest teardown. SIGKILL cannot guarantee output.
+Artifacts persist until the caller removes them. Logs and stderr can contain
+sensitive test output or credentials; restrict access before sharing.
 
 ## Where plans and tests can live
 

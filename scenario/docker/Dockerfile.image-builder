@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/azurelinux/core:4-2026113001@sha256:54e137d45452d6fd9a2380832bdd27443fe8aca4a91f00ddd5ce741e2c7a1773
+FROM mcr.microsoft.com/azurelinux/core:4-2026121501@sha256:5fe1ccf3c0baa742722f225ba3bf3500ada81ece86dec4e8f2929cc5da642f33
 SHELL ["/bin/bash", "-c"]
 
 ARG UID

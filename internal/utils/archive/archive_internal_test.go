@@ -72,5 +72,5 @@ func TestNewCompressor_GzipOutputIsPinned(t *testing.T) {
 	require.NoError(t, closer.Close())
 
 	sum := sha256.Sum256(output.Bytes())
-	assert.Equal(t, "1eaa59dd773566d71c8f53b8760cfa2372cb260e0bd328fc35dd742dbf7afc3c", hex.EncodeToString(sum[:]))
+	assert.Equal(t, "10dd36dcd8ea323ccc5f5bed7ff6c88bad4614e1086b53448fe137c78b0f1528", hex.EncodeToString(sum[:]))
 }

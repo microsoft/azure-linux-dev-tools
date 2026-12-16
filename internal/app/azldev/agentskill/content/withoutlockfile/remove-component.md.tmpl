@@ -39,16 +39,11 @@ component name. Identify its binary subpackage names from the rendered output un
    rm {{ .UpstreamCommitsDir }}/<name>.toml
    ```
 
-4. **Remove the rendered spec.** Let azldev prune orphaned spec directories:
-
-   ```sh
-   azldev comp render -a --clean-stale
-   ```
-
-   `--clean-stale` (only valid with `-a`) removes rendered-spec directories that no
-   longer correspond to a configured component. It re-renders everything, so it is
-   slow; for a targeted removal you can instead delete the component's rendered
-   spec under `{{ .RenderedSpecsDir }}/` by hand.
+4. **Remove the rendered spec manually.** Listed lockless directories are never
+   removed by cleanup, and lockless-only rendering ignores `--clean-stale`.
+   Remove the component's directory under `{{ .RenderedSpecsDir }}/` by hand.
+   Keep the name in `lockless-components.txt` until that manual removal is done,
+   because unlisted names follow locked cleanup rules.
 5. **Check other references.** Grep for the component (and its binary names) in
    image definitions and any `*.kiwi` / package-list files, and remove or replace
    them — an image that installs a now-removed package will not build.

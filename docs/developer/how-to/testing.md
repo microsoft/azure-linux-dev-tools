@@ -38,6 +38,11 @@ This document provides guidelines for writing and maintaining tests within the A
 - Use `mage scenarioUpdate` when test expectations change and snapshots need updating
 - Use existing test helpers in `scenario/internal/cmdtest`
 
+Scenario mock chroots use the Azure Linux 4.0 production `base` and `builddeps`
+repositories. The initial package list follows Azure Linux's
+`distro/mock/azl4/azurelinux-4.0.tpl`. Fedora remains an upstream source
+provider for component tests, not a source of packages for the mock chroot.
+
 The container harness builds the selected Dockerfile for each container request.
 Each request gets a unique image tag so parallel tests and
 packages cannot replace each other's image references. A matching unique build
@@ -63,16 +68,15 @@ general end-to-end suite with:
 mage e2e
 ```
 
-The GitHub Actions workflow runs three E2E shards in parallel:
+The GitHub Actions workflow runs four E2E shards in parallel:
 
 - `mage e2e -target=component-idempotency` runs update idempotency and subset render
   idempotency.
 - `mage e2e -target=image` runs Azure Linux image construction.
 - `mage e2e -target=full-render` runs the full Azure Linux render idempotency
   check, which dominates the suite runtime.
-
-`mage e2e -target=tmt` runs the temporarily quarantined virtual TMT
-regression; add it to the CI matrix when the readiness fix lands.
+- `mage e2e -target=tmt` runs local TMT reporting and SSH connect tests; virtual provisioning stays
+  quarantined unless explicitly enabled.
 
 ### Azure Linux image build
 
@@ -87,20 +91,37 @@ container. Only the resolved source revision and checked qcow2 are written to a
 host artifact mount. The privileged container is restricted to this
 image-construction test; ordinary scenario and e2e containers remain unchanged.
 
-### Virtual TMT provisioning regression
+### TMT tests
 
-`mage e2e -target=tmt` builds the current Azure Linux image, then runs the real
-`azldev component test` flow with the pinned TMT/testcloud runtime and a tiny
-test-only probe RPM. The non-privileged TMT runner maps `/dev/kvm`, uses private
-session-libvirt state, and retains diagnostics under `out/tmt-virtual-e2e/`.
-Production and test dependency pins share
-`internal/tmt/requirements.txt`, which Dependabot tracks.
+```bash
+mage e2e -target=tmt
+```
 
-This regression is temporarily quarantined while the known testcloud readiness
-failure is fixed. The normal `mage e2e` suite compiles the test but skips it;
-`mage e2e -target=tmt` explicitly enables and executes the known-red path. Remove the
-temporary environment guard once the provisioning fixes land so the standard
-E2E job enforces the regression.
+Local reporting runs in a disposable, unprivileged AZL4 container without KVM.
+Do not use the local provisioner directly on your development host: it installs
+packages and executes tests there. Diagnostics remain under `out/tmt-local-e2e/`.
+
+The same TMT target includes native SSH connect coverage: a runner
+using `Dockerfile.tmt` and a separate disposable AZL4 SSH server on a private
+Docker network, with no shared guest filesystem or KVM. It checks nonroot SSH
+on port 2222, passwordless sudo, strict ephemeral host-key trust (including
+unknown-host rejection before any tests execute), root-level helper copying,
+installation of an initially absent `jq` requirement and an optional candidate
+RPM, and pass/fail/exit-2 error JSON/JUnit and logs. The guest user can create
+the absolute `/var/tmp/azldev-connect` work root. Containers, network, and keys
+are removed on completion; credential-free diagnostics remain under
+`out/tmt-connect-e2e/`. Requires Docker and network access to package repositories.
+
+Virtual provisioning is quarantined pending the testcloud readiness fix. Set
+`TESTING_ENABLE_TMT_VIRTUAL_E2E=1` with the same command to reproduce it. Once
+enabled, it skips if `/dev/kvm` is missing and checks access before building an
+image; access errors fail the test. Image construction uses a **privileged**
+container. Virtual diagnostics remain under `out/tmt-virtual-e2e/`.
+
+Remove the temporary environment guard when the virtual test is fixed. These
+tests share the production pins in
+`internal/tmt/requirements.txt`, which Dependabot tracks. Broad `mage e2e` also runs
+the privileged image-builder test independently of the virtual quarantine.
 
 ## Mutation Testing
 

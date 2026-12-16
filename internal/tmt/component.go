@@ -4,12 +4,10 @@
 package tmt
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -18,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -29,13 +28,15 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/prereqs"
 )
 
-// Options holds options for running component TMT tests locally.
+// Options holds options for running component TMT tests.
 type Options struct {
-	ImagePath string
-	RPMPaths  []string
-	Tests     []string
-	WorkDir   string
-	Provision string
+	ImagePath  string
+	RPMPaths   []string
+	Tests      []string
+	TestSource TestSource
+	WorkDir    string
+	Provision  string
+	Connection ConnectionOptions
 	// SourceDir points tmt straight at a local fmf tree instead of cloning the
 	// catalog 'source' — any directory with an fmf root works, whether produced
 	// by 'azldev component render' (with render.skip-file-filter=true) or
@@ -50,6 +51,21 @@ type Options struct {
 	// the component's rendered spec directory, preserving the pre-rename
 	// '--from-spec' behavior for existing invocations.
 	FromSpec bool
+}
+
+// TestSource selects which source category of component TMT mappings to run.
+type TestSource string
+
+const (
+	TestSourceDistGit  TestSource = "dist-git"
+	TestSourceExternal TestSource = "external"
+)
+
+type ConnectionOptions struct {
+	Guest string
+	Port  int
+	User  string
+	Key   string
 }
 
 type tmtSource struct {
@@ -76,9 +92,11 @@ type tmtRunSettings struct {
 	WorkDir        string
 	TMTProgramPath string
 	Provision      string
+	Connection     ConnectionOptions
 	// SourceDir, when set, runs tmt straight from this local fmf tree instead of
 	// cloning the catalog 'source' (see Options.SourceDir).
 	SourceDir string
+	SetupLog  string
 }
 
 const (
@@ -87,6 +105,8 @@ const (
 	tmtProgram        = "tmt"
 	tmtProvisionLocal = "local"
 	ProvisionVirtual  = "virtual"
+	ProvisionConnect  = "connect"
+	DefaultSSHPort    = 22
 )
 
 const (
@@ -97,66 +117,136 @@ const (
 //go:embed requirements.txt
 var tmtRequirements []byte
 
-const testcloudPluginTemplate = `import tmt.steps.provision.testcloud as testcloud
-from tmt.guest import GuestSsh
-from tmt.utils import Command
+const testcloudPluginTemplate = `import re
+
+import tmt.steps.provision.testcloud as testcloud
+from tmt.utils import ProvisionError
 
 testcloud.TESTCLOUD_WORKAROUNDS.extend(%s)
+
+# This per-guest hook runs after the instance is configured but before its
+# cloud-init seed is written. Do not put session-only rules in the global
+# workaround list, which is also used by system-mode guests.
+_azldev_original_prepare_ssh_key = testcloud.GuestTestcloud.prepare_ssh_key
+
+def _azldev_bind_readiness_to_loopback(network):
+	args = network.additional_qemu_args
+	for index, (option, value) in enumerate(zip(args, args[1:]), start=1):
+		if option != "-netdev":
+			continue
+		bound, count = re.subn(
+			r"(^|,)hostfwd=tcp::([0-9]+)-:10022(?=,|$)",
+			r"\1hostfwd=tcp:127.0.0.1:\2-:10022",
+			value,
+		)
+		if count == 1:
+			args[index] = bound
+			return
+	raise ProvisionError("Cannot bind the testcloud readiness forward to host loopback.")
+
+def _azldev_prepare_ssh_key(self, *args, **kwargs):
+	public_key = _azldev_original_prepare_ssh_key(self, *args, **kwargs)
+	if self._domain.coreos:
+		return public_key
+
+	# testcloud serializes commands with repr(), so literal newlines would
+	# become backslash-n text in cloud-init's single-quoted YAML strings.
+	firewall_setup = (
+		'set -eu; '
+		'if ! command -v firewall-cmd >/dev/null 2>&1; then '
+		'echo "azldev: firewall-cmd is absent; skipping guest firewall setup" >&2; '
+		'exit 0; fi; '
+		'if firewall_state=$(firewall-cmd --state 2>&1); then :; else '
+		'status=$?; '
+		'if [ "$status" -eq 252 ]; then '
+		'echo "azldev: firewalld is inactive; skipping guest firewall setup" >&2; '
+		'exit 0; fi; '
+		'echo "azldev: failed to query guest firewalld: $firewall_state" >&2; '
+		'exit "$status"; fi; '
+	)
+	rules = ["firewall-cmd --add-service=ssh"]
+	if self.connection == "session":
+		# testcloud 0.13.0 probes guest HTTP port 10022 before checking SSH.
+		_azldev_bind_readiness_to_loopback(self._domain.network_configuration)
+		# Save the rule first so a failed permanent update does not open the runtime port.
+		rules.extend([
+			"firewall-cmd --permanent --add-port=10022/tcp",
+			"firewall-cmd --add-port=10022/tcp",
+		])
+	self._instance.workarounds.add(
+		firewall_setup + " && ".join(rules)
+		+ ' || { echo "azldev: failed to configure guest firewalld" >&2; exit 1; }'
+	)
+	return public_key
+
+testcloud.GuestTestcloud.prepare_ssh_key = _azldev_prepare_ssh_key
+`
+
+const sshPullPlugin = `from tmt.guest import GuestSsh
+from tmt.utils import Command
 
 # TMT pulls each finish task's data over the unprivileged SSH connection
 # immediately after that task finishes. An appended finish task is therefore
 # too late for an upstream task which creates a root-owned artifact, such as
-# a copied audit.log. Repair the disposable guest artifact directory directly
-# before each pull so the source task's output is included in the transfer.
+# a copied audit.log. TMT installs setfacl for non-root guests using --become.
 _azldev_original_pull = GuestSsh.pull
 
 def _azldev_pull(self, source=None, destination=None, options=None):
 	path = source or self.plan_workdir
-	if self.user != "root":
-		self.execute(Command("sudo", "chmod", "-R", "a+rX", path), silent=True)
+	if not self.is_dry_run and self.user != "root":
+		self.execute(Command("sudo", "setfacl", "-R", "-P", "-m", f"u:{self.user}:rX", "--", path), silent=True)
 	return _azldev_original_pull(self, source=source, destination=destination, options=options)
 
 GuestSsh.pull = _azldev_pull
 `
 
-// RunComponentTests runs the component's selected TMT tests with the supplied inputs.
-func RunComponentTests(env *azldev.Env, componentName string, options *Options) error {
-	if err := validateComponentTestOptions(env, options); err != nil {
-		return err
+// RunComponentTests runs the component's selected TMT tests with retained artifacts.
+func RunComponentTests(
+	env *azldev.Env, componentName string, options *Options,
+) ([]azldev.TestRunResult, error) {
+	if err := validateOptions(env, options); err != nil {
+		return nil, err
+	}
+
+	connection, err := resolveConnection(env, options)
+	if err != nil {
+		return nil, err
 	}
 
 	imagePath, err := resolveTMTImagePath(env, options.Provision, options.ImagePath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	rpms, err := absoluteRegularFiles(env, options.RPMPaths, "rpm")
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	sourceDir, err := effectiveSourceDir(env, componentName, options)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if sourceDir != "" {
 		preflightWorkDir, err := componentTMTWorkDir(env, options.WorkDir)
 		if err != nil {
-			return fmt.Errorf("resolve work directory:\n%w", err)
+			return nil, fmt.Errorf("resolve work directory:\n%w", err)
 		}
 
 		if dirsOverlap(sourceDir, preflightWorkDir) {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"'--source-dir' (%#q) and the work directory (%#q) must not overlap: azldev creates "+
 					"per-test directories and TMT writes run artifacts under the work directory, which "+
 					"would otherwise modify the supplied source tree", sourceDir, preflightWorkDir)
 		}
 	}
 
-	resolved, err := resolveComponentTMTTests(env, componentName, options.Tests, sourceDir, options.Plan)
+	resolved, err := resolveComponentTMTTests(
+		env, componentName, options.Tests, sourceDir, options.Plan, options.TestSource,
+	)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Preflight every selected test's decoded config against sourceDir and the
@@ -164,7 +254,7 @@ func RunComponentTests(env *azldev.Env, componentName string, options *Options) 
 	// install, cloning), so these deterministic input errors surface
 	// immediately instead of after network work and on-disk artifacts.
 	if err := preflightTMTTests(resolved, sourceDir, options.Provision); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Validate the source dir up front so '--source-dir'/'--from-spec' fail fast,
@@ -172,35 +262,85 @@ func RunComponentTests(env *azldev.Env, componentName string, options *Options) 
 	// --work-dir.
 	if sourceDir != "" {
 		if _, err := resolveSourceRunDir(env, sourceDir); err != nil {
-			return err
+			return nil, err
 		}
-	}
-
-	workDir, tmtProgramPath, err := prepareTMTEnvironment(env, options.WorkDir, options.Provision, sourceDir != "")
-	if err != nil {
-		return err
 	}
 
 	settings := tmtRunSettings{
-		ImagePath:      imagePath,
-		RPMs:           rpms,
-		WorkDir:        workDir,
-		TMTProgramPath: tmtProgramPath,
-		Provision:      options.Provision,
-		SourceDir:      sourceDir,
+		ImagePath:  imagePath,
+		RPMs:       rpms,
+		Provision:  options.Provision,
+		SourceDir:  sourceDir,
+		Connection: connection,
 	}
 
-	for _, test := range resolved {
-		if err := runOneTMTTest(env, test, settings); err != nil {
-			return fmt.Errorf("TMT test %#q:\n%w", test.Name, err)
+	return executeComponentTMTTests(env, options.WorkDir, resolved, settings)
+}
+
+func resolveConnection(env *azldev.Env, options *Options) (ConnectionOptions, error) {
+	connection := options.Connection
+	if options.Provision != ProvisionConnect {
+		return connection, nil
+	}
+
+	keyPath, err := absoluteProjectPath(env.ProjectDir(), connection.Key)
+	if err != nil {
+		return connection, fmt.Errorf("resolve SSH key path:\n%w", err)
+	}
+
+	info, err := env.FS().Stat(keyPath)
+	if err != nil {
+		return connection, fmt.Errorf("SSH key path %#q:\n%w", keyPath, err)
+	}
+
+	if !info.Mode().IsRegular() {
+		return connection, fmt.Errorf("SSH key path %#q must be a regular file", keyPath)
+	}
+
+	connection.Key = keyPath
+
+	return connection, nil
+}
+
+func validateConnectionOptions(options *Options) error {
+	if options.Provision != ProvisionConnect {
+		if options.Connection.Guest != "" || options.Connection.User != "" || options.Connection.Key != "" ||
+			(options.Connection.Port != 0 && options.Connection.Port != DefaultSSHPort) {
+			return errors.New("'--guest', '--port', '--user', and '--key' require '--provision connect'")
 		}
+
+		if len(options.RPMPaths) == 0 {
+			return errors.New("'--rpm' is required with '--provision virtual' or '--provision local'")
+		}
+
+		return nil
+	}
+
+	for _, field := range []struct{ name, value string }{
+		{"guest", options.Connection.Guest}, {"user", options.Connection.User}, {"key", options.Connection.Key},
+	} {
+		if strings.TrimSpace(field.value) == "" {
+			return fmt.Errorf("'--%s' is required with '--provision connect'", field.name)
+		}
+	}
+
+	if options.Connection.Port < 1 || options.Connection.Port > 65535 {
+		return errors.New("'--port' must be between 1 and 65535")
 	}
 
 	return nil
 }
 
-func validateComponentTestOptions(env *azldev.Env, options *Options) error {
+func validateOptions(env *azldev.Env, options *Options) error {
+	if options.TestSource != "" && options.TestSource != TestSourceDistGit && options.TestSource != TestSourceExternal {
+		return fmt.Errorf("invalid '--test-source' value %q; must be 'dist-git' or 'external'", options.TestSource)
+	}
+
 	if err := validateTMTProvisionOptions(options.Provision, options.ImagePath); err != nil {
+		return err
+	}
+
+	if err := validateConnectionOptions(options); err != nil {
 		return err
 	}
 
@@ -305,7 +445,12 @@ func resolveComponentRenderedSpecDir(env *azldev.Env, componentName string) (str
 }
 
 func resolveComponentTMTTests(
-	env *azldev.Env, componentName string, selectors []string, sourceDir string, planOverride string,
+	env *azldev.Env,
+	componentName string,
+	selectors []string,
+	sourceDir string,
+	planOverride string,
+	testSource TestSource,
 ) ([]projectconfig.ResolvedTest, error) {
 	resolver := components.NewResolver(env)
 
@@ -325,15 +470,26 @@ func resolveComponentTMTTests(
 		return nil, fmt.Errorf("resolve tests for component %#q:\n%w", componentName, err)
 	}
 
-	// A selector (--test) that matches nothing is always an error, whether or
-	// not the component has any catalog tmt tests at all: silently falling
-	// through to ad-hoc synthesis would mask a typo'd --test name.
-	resolved := selectTMTTests(allTests, selectors)
+	// Resolve test names before choosing a source category so --test can itself
+	// disambiguate mixed mappings when all selected names use the same source.
+	selected := selectTMTTests(allTests, selectors, "")
+
+	explicitTestSource := testSource != ""
+	if testSource == "" {
+		testSource = inferComponentTestSource(componentName, allTests, selected, sourceDir)
+	}
+
+	resolved := selectTMTTests(selected, nil, testSource)
+	if len(selectors) > 0 && len(resolved) != len(selected) {
+		return nil, fmt.Errorf(
+			"component %#q has explicitly selected TMT tests that do not match '--test-source %s'",
+			componentName, testSource)
+	}
 
 	switch {
 	case len(resolved) > 0:
 		// Use the selected catalog test(s) as-is.
-	case len(selectors) > 0:
+	case len(selectors) > 0 || explicitTestSource:
 		return nil, fmt.Errorf("component %#q has no selected TMT tests", componentName)
 	case sourceDir == "":
 		return nil, fmt.Errorf(
@@ -344,7 +500,7 @@ func resolveComponentTMTTests(
 		// component itself, with no 'source' (unused once a source dir is given).
 		resolved = []projectconfig.ResolvedTest{{
 			Name:       componentName,
-			Definition: projectconfig.TestDefinition{Type: "tmt", Tmt: map[string]any{"plan": planOverride}},
+			Definition: projectconfig.TestDefinition{Type: tmtProgram, Tmt: map[string]any{"plan": planOverride}},
 		}}
 	}
 
@@ -353,6 +509,58 @@ func resolveComponentTMTTests(
 	}
 
 	return resolved, nil
+}
+
+func inferComponentTestSource(
+	componentName string,
+	allTests []projectconfig.ResolvedTest,
+	selected []projectconfig.ResolvedTest,
+	sourceDir string,
+) TestSource {
+	hasDistGit, hasExternal := componentTMTSourceKinds(allTests)
+	if hasDistGit && hasExternal {
+		slog.Warn("component has both dist-git and external TMT mappings; azldev is selecting one source category",
+			"component", componentName,
+			"hint", "pass '--test-source dist-git' or '--test-source external' to choose explicitly")
+
+		selectedDistGit, selectedExternal := componentTMTSourceKinds(selected)
+		switch {
+		case selectedDistGit && !selectedExternal:
+			return TestSourceDistGit
+		case selectedExternal && !selectedDistGit:
+			return TestSourceExternal
+		case sourceDir != "":
+			return TestSourceDistGit
+		default:
+			return TestSourceExternal
+		}
+	}
+
+	if hasDistGit {
+		return TestSourceDistGit
+	}
+
+	if hasExternal {
+		return TestSourceExternal
+	}
+
+	return ""
+}
+
+func componentTMTSourceKinds(tests []projectconfig.ResolvedTest) (hasDistGit, hasExternal bool) {
+	for _, test := range tests {
+		if test.Definition.Type != tmtProgram {
+			continue
+		}
+
+		if _, external := test.Definition.Tmt["source"]; external {
+			hasExternal = true
+		} else {
+			hasDistGit = true
+		}
+	}
+
+	return hasDistGit, hasExternal
 }
 
 // overrideTMTPlan returns a copy of tests with 'tmt.plan' set to plan,
@@ -376,7 +584,7 @@ func overrideTMTPlan(tests []projectconfig.ResolvedTest, plan string) []projectc
 }
 
 func prepareTMTEnvironment(
-	env *azldev.Env, configuredWorkDir string, provision string, fromSourceDir bool,
+	env *azldev.Env, configuredWorkDir string, provision string, fromSourceDir bool, setupLog string,
 ) (string, string, error) {
 	workDir, err := componentTMTWorkDir(env, configuredWorkDir)
 	if err != nil {
@@ -392,7 +600,7 @@ func prepareTMTEnvironment(
 		return "", "", fmt.Errorf("create work directory:\n%w", err)
 	}
 
-	tmtProgramPath, err = ensureTMTVenv(env, workDir, provision, fromSourceDir)
+	tmtProgramPath, err = ensureTMTVenv(env, workDir, provision, fromSourceDir, setupLog)
 	if err != nil {
 		return "", "", err
 	}
@@ -405,9 +613,10 @@ func prepareTMTEnvironment(
 // cloning) are explicit host prerequisites, while the test framework itself is
 // installed in a venv under the selected work directory rather than assumed to
 // be packaged by the host distribution. For virtual provisioning, the testcloud
-// plugin supplies provisioner support. For local provisioning, only base TMT is
-// required.
-func ensureTMTVenv(env *azldev.Env, workDir string, provision string, fromSourceDir bool) (string, error) {
+// plugin supplies provisioner support. Both modes include native JUnit export.
+func ensureTMTVenv(
+	env *azldev.Env, workDir string, provision string, fromSourceDir bool, setupLog string,
+) (string, error) {
 	if err := prereqs.RequireExecutable(env, tmtPythonProgram, nil); err != nil {
 		return "", fmt.Errorf("python3 is required to run TMT tests:\n%w", err)
 	}
@@ -432,7 +641,7 @@ func ensureTMTVenv(env *azldev.Env, workDir string, provision string, fromSource
 	if !venvExists {
 		slog.Info("Creating TMT Python venv", slog.String("path", venvDir))
 
-		if err := runHostCommand(env, "", tmtPythonProgram, "-m", "venv", venvDir); err != nil {
+		if err := runHostCommand(env, setupLog, "", tmtPythonProgram, "-m", "venv", venvDir); err != nil {
 			return "", fmt.Errorf("create TMT Python venv at %#q:\n%w", venvDir, err)
 		}
 	} else {
@@ -454,7 +663,7 @@ func ensureTMTVenv(env *azldev.Env, workDir string, provision string, fromSource
 	)
 
 	if err := runHostCommand(
-		env, "", venvPython, "-m", "pip", "install", "--quiet",
+		env, setupLog, "", venvPython, "-m", "pip", "install", "--quiet",
 		"--constraint", requirementsPath, requirement,
 	); err != nil {
 		return "", fmt.Errorf("install TMT:\n%w", err)
@@ -465,10 +674,10 @@ func ensureTMTVenv(env *azldev.Env, workDir string, provision string, fromSource
 
 func tmtInstallRequirement(provision string) string {
 	if provision == ProvisionVirtual {
-		return "tmt[provision-virtual]"
+		return "tmt[provision-virtual,report-junit]"
 	}
 
-	return "tmt"
+	return "tmt[report-junit]"
 }
 
 func componentTMTWorkDir(env *azldev.Env, configuredWorkDir string) (string, error) {
@@ -547,14 +756,6 @@ func absoluteRegularFiles(env *azldev.Env, paths []string, kind string) ([]strin
 	return result, nil
 }
 
-func removePreviousTMTRepository(env *azldev.Env, repoDir string) error {
-	if err := env.FS().RemoveAll(repoDir); err != nil {
-		return fmt.Errorf("remove test metadata repository %#q:\n%w", repoDir, err)
-	}
-
-	return nil
-}
-
 // preflightTMTTests validates every selected test's decoded tmt config against
 // sourceDir and the provisioner before RunComponentTests prepares the TMT
 // environment (venv creation, pip install) or runOneTMTTest clones metadata.
@@ -587,10 +788,19 @@ func preflightTMTTests(resolved []projectconfig.ResolvedTest, sourceDir string, 
 	return nil
 }
 
-func selectTMTTests(tests []projectconfig.ResolvedTest, selectors []string) []projectconfig.ResolvedTest {
+func selectTMTTests(
+	tests []projectconfig.ResolvedTest,
+	selectors []string,
+	testSource TestSource,
+) []projectconfig.ResolvedTest {
 	result := make([]projectconfig.ResolvedTest, 0, len(tests))
 	for _, test := range tests {
-		if test.Definition.Type != "tmt" {
+		if test.Definition.Type != tmtProgram {
+			continue
+		}
+
+		_, external := test.Definition.Tmt["source"]
+		if (testSource == TestSourceExternal) != external && testSource != "" {
 			continue
 		}
 
@@ -602,7 +812,9 @@ func selectTMTTests(tests []projectconfig.ResolvedTest, selectors []string) []pr
 	return result
 }
 
-func runOneTMTTest(env *azldev.Env, test projectconfig.ResolvedTest, settings tmtRunSettings) error {
+func runOneTMTTest(
+	env *azldev.Env, test projectconfig.ResolvedTest, settings tmtRunSettings, result *azldev.TestRunResult,
+) error {
 	config, err := decodeTMTConfig(test.Definition.Tmt)
 	if err != nil {
 		return err
@@ -616,11 +828,11 @@ func runOneTMTTest(env *azldev.Env, test projectconfig.ResolvedTest, settings tm
 		return fmt.Errorf("test %#q: 'tmt.source' (git-url, ref) is required unless '--source-dir' is set", test.Name)
 	}
 
-	testDir := filepath.Join(settings.WorkDir, test.Name)
+	testDir := settings.WorkDir
 	repoDir := filepath.Join(testDir, "repo")
-	tmtWorkDir := filepath.Join(testDir, "tmt")
+	tmtWorkDir := filepath.Join(testDir, "native")
 
-	pluginDir, err := prepareTMTTestDir(env, testDir, repoDir, settings)
+	pluginDir, err := prepareTMTTestDir(env, testDir, settings)
 	if err != nil {
 		return err
 	}
@@ -634,11 +846,15 @@ func runOneTMTTest(env *azldev.Env, test projectconfig.ResolvedTest, settings tm
 			return err
 		}
 	} else {
-		if err := runHostCommand(env, testDir, "git", "clone", "--no-checkout", config.Source.GitURL, repoDir); err != nil {
+		if err := runHostCommand(
+			env, settings.SetupLog, testDir, "git", "clone", "--no-checkout", config.Source.GitURL, repoDir,
+		); err != nil {
 			return fmt.Errorf("clone test metadata:\n%w", err)
 		}
 
-		if err := runHostCommand(env, repoDir, "git", "checkout", "--detach", config.Source.Ref); err != nil {
+		if err := runHostCommand(
+			env, settings.SetupLog, repoDir, "git", "checkout", "--detach", config.Source.Ref,
+		); err != nil {
 			return fmt.Errorf("checkout test metadata:\n%w", err)
 		}
 	}
@@ -653,30 +869,20 @@ func runOneTMTTest(env *azldev.Env, test projectconfig.ResolvedTest, settings tm
 		}
 
 		hardwareArgs, err = resolvedPlanHardwareArgs(
-			env, runDir, settings.TMTProgramPath, config.Plan,
+			env, runDir, settings.TMTProgramPath, config.Plan, settings.SetupLog,
 		)
 		if err != nil {
 			return fmt.Errorf("resolve hardware for TMT plan %#q:\n%w", config.Plan, err)
 		}
 	}
 
-	args := componentTMTArgs(config, tmtWorkDir, settings.Provision, settings.ImagePath, hardwareArgs, settings.RPMs)
+	args := componentTMTArgs(config, tmtWorkDir, settings, hardwareArgs)
 
-	if err := runTMTCommand(env, runDir, pluginDir, settings.TMTProgramPath, settings.Provision, args...); err != nil {
-		return fmt.Errorf("run TMT plan %#q (artifacts: %#q):\n%w", tmtPlanDescription(config.Plan), tmtWorkDir, err)
-	}
+	result.ExitCode, err = runTMTCommand(
+		env, filepath.Join(testDir, "runner.log"), runDir, pluginDir, settings.TMTProgramPath, settings.Provision, args...,
+	)
 
-	return nil
-}
-
-// tmtPlanDescription returns a human-readable plan selection for error
-// messages, since config.Plan may be empty (every enabled plan runs).
-func tmtPlanDescription(plan string) string {
-	if plan == "" {
-		return "<all enabled plans>"
-	}
-
-	return plan
+	return err
 }
 
 // resolveSourceRunDir validates that the given directory carries an fmf root,
@@ -712,10 +918,8 @@ func resolveSourceRunDir(env *azldev.Env, sourceDir string) (string, error) {
 	return sourceDir, nil
 }
 
-// prepareTMTTestDir creates the per-test directory and, for virtual runs, the
-// testcloud plugin. It returns the plugin directory, which is empty when no
-// plugin is needed.
-func prepareTMTTestDir(env *azldev.Env, testDir string, repoDir string, settings tmtRunSettings) (string, error) {
+// prepareTMTTestDir creates the per-test directory and any provisioner plugins.
+func prepareTMTTestDir(env *azldev.Env, testDir string, settings tmtRunSettings) (string, error) {
 	if env.DryRun() {
 		return "", nil
 	}
@@ -724,26 +928,24 @@ func prepareTMTTestDir(env *azldev.Env, testDir string, repoDir string, settings
 		return "", fmt.Errorf("create test directory:\n%w", err)
 	}
 
-	// A caller may intentionally reuse --work-dir after a failed or completed
-	// run. Metadata is always cloned at the pinned ref, so remove only the
-	// previous checkout while retaining TMT artifacts for diagnosis. repoDir is
-	// only ever populated by our own clone step, so this is skipped entirely for
-	// '--source-dir': that flow never clones into repoDir, and the caller's
-	// supplied tree must never be touched, even if it happens to coincide with
-	// (or contain) the managed repoDir path.
-	if settings.SourceDir == "" {
-		if err := removePreviousTMTRepository(env, repoDir); err != nil {
-			return "", fmt.Errorf("remove previous test metadata checkout:\n%w", err)
-		}
-	}
-
-	if settings.Provision != ProvisionVirtual {
+	if settings.Provision != ProvisionVirtual && settings.Provision != ProvisionConnect {
 		return "", nil
 	}
 
-	pluginDir, err := writeTestcloudPlugin(env, testDir)
-	if err != nil {
-		return "", fmt.Errorf("write testcloud cloud-init plugin:\n%w", err)
+	pluginDir := filepath.Join(testDir, "tmt-plugins")
+	if err := env.FS().MkdirAll(pluginDir, fileperms.PublicDir); err != nil {
+		return "", fmt.Errorf("create TMT plugin directory:\n%w", err)
+	}
+
+	pluginPath := filepath.Join(pluginDir, "azldev_ssh.py")
+	if err := fileutils.WriteFile(env.FS(), pluginPath, []byte(sshPullPlugin), fileperms.PrivateFile); err != nil {
+		return "", fmt.Errorf("write SSH artifact plugin:\n%w", err)
+	}
+
+	if settings.Provision == ProvisionVirtual {
+		if err := writeTestcloudPlugin(env, pluginDir); err != nil {
+			return "", fmt.Errorf("write testcloud cloud-init plugin:\n%w", err)
+		}
 	}
 
 	return pluginDir, nil
@@ -760,22 +962,20 @@ func validateTMTTestName(name string) error {
 
 // componentTMTArgs builds a run which changes only the provisioner and adds the
 // candidate RPM installation. In particular, it deliberately leaves discover,
-// execute, and report to the selected plan: upstream Fedora plans commonly use
-// non-default plugins or scripts for those steps.
+// and execute to the selected plan, and retains its existing reporters.
 func componentTMTArgs(
 	config tmtConfig,
 	tmtWorkDir string,
-	provision string,
-	imagePath string,
+	settings tmtRunSettings,
 	hardwareArgs []string,
-	rpms []string,
 ) []string {
-	args := make([]string, 0, 32+len(hardwareArgs)+len(rpms))
+	args := make([]string, 0, 32+len(hardwareArgs)+len(settings.RPMs))
 
-	// Both provisioners need --become: candidate RPM installation and most plans'
+	// All provisioners need --become: candidate RPM installation and most plans'
 	// execute steps require root, and neither the testcloud guest user nor the
 	// invoking local user is root. TMT escalates with passwordless sudo.
-	args = append(args, "run", "--all", "--keep", "--workdir-root", tmtWorkDir)
+	args = append(args, "run", "--all", "--keep", "--id", tmtWorkDir,
+		"--workdir-root", filepath.Join(filepath.Dir(tmtWorkDir), "workdir-root"))
 
 	// Omitting '--name' entirely (plan empty) makes tmt discover and run every
 	// enabled plan it finds — the same default Fedora's own Testing Farm uses,
@@ -786,12 +986,16 @@ func componentTMTArgs(
 		args = append(args, "plan")
 	}
 
-	args = append(args, "provision", "--how", provision, "--become")
+	args = append(args, "provision", "--how", settings.Provision, "--become")
+	if settings.Provision == ProvisionConnect {
+		args = append(args, "--guest", settings.Connection.Guest, "--port", strconv.Itoa(settings.Connection.Port),
+			"--user", settings.Connection.User, "--key", settings.Connection.Key)
+	}
 
 	// Only the virtual provisioner boots an image, so the disk and hardware
 	// constraints are meaningless for a local run.
-	if provision == ProvisionVirtual {
-		args = append(args, "--image", imagePath)
+	if settings.Provision == ProvisionVirtual {
+		args = append(args, "--image", settings.ImagePath)
 
 		// Emit hardware constraints from the plan, plus boot.method for UEFI.
 		for _, hardwareArg := range hardwareArgs {
@@ -802,10 +1006,15 @@ func componentTMTArgs(
 	// Insert a distinct step rather than updating the plan's preparation. An
 	// update can inherit a plan entry's `when` conditions and skip candidate
 	// RPM installation entirely.
-	args = append(args, "prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName)
-	for _, rpm := range rpms {
+	if len(settings.RPMs) > 0 {
+		args = append(args, "prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName)
+	}
+
+	for _, rpm := range settings.RPMs {
 		args = append(args, "--package", rpm)
 	}
+
+	args = append(args, "report", "--insert", "--how", "junit", "--name", tmtJUnitPhase, "--no-include-output-log")
 
 	return args
 }
@@ -816,7 +1025,7 @@ func componentTMTArgs(
 // resolved constraints retains requirements such as memory, CPU topology, and
 // disk size while adding UEFI firmware.
 func resolvedPlanHardwareArgs(
-	env *azldev.Env, repoDir string, tmtProgramPath string, plan string,
+	env *azldev.Env, repoDir string, tmtProgramPath string, plan string, setupLog string,
 ) ([]string, error) {
 	// The plan export command produces no output in dry-run mode. In that case,
 	// emit only boot.method so the printed invocation represents what would run.
@@ -824,7 +1033,7 @@ func resolvedPlanHardwareArgs(
 		return []string{"boot.method = uefi"}, nil
 	}
 
-	hardware, err := exportedPlanHardware(env, repoDir, tmtProgramPath, plan)
+	hardware, err := exportedPlanHardware(env, repoDir, tmtProgramPath, plan, setupLog)
 	if err != nil {
 		return nil, err
 	}
@@ -840,9 +1049,11 @@ func exactPlanNamePattern(plan string) string {
 	return "^" + regexp.QuoteMeta(plan) + "$"
 }
 
-func exportedPlanHardware(env *azldev.Env, repoDir string, tmtProgramPath string, plan string) (map[string]any, error) {
+func exportedPlanHardware(
+	env *azldev.Env, repoDir string, tmtProgramPath string, plan string, setupLog string,
+) (map[string]any, error) {
 	output, err := runHostCommandOutput(
-		env, repoDir, tmtProgramPath, "plan", "export", exactPlanNamePattern(plan), "--how", "json",
+		env, setupLog, repoDir, tmtProgramPath, "plan", "export", exactPlanNamePattern(plan), "--how", "json",
 	)
 	if err != nil {
 		return nil, err
@@ -1011,8 +1222,9 @@ func decodeTMTConfig(raw map[string]any) (tmtConfig, error) {
 }
 
 func validateTMTProvision(provision string) error {
-	if provision != tmtProvisionLocal && provision != ProvisionVirtual {
-		return fmt.Errorf("'--provision' must be either %q or %q", tmtProvisionLocal, ProvisionVirtual)
+	if provision != tmtProvisionLocal && provision != ProvisionVirtual && provision != ProvisionConnect {
+		return fmt.Errorf("'--provision' must be either %q, %q, or %q",
+			tmtProvisionLocal, ProvisionVirtual, ProvisionConnect)
 	}
 
 	return nil
@@ -1023,85 +1235,42 @@ func validateTMTProvisionOptions(provision string, imagePath string) error {
 		return err
 	}
 
-	if provision == tmtProvisionLocal && imagePath != "" {
-		return errors.New("'--image-path' cannot be used with '--provision local'")
+	if provision != ProvisionVirtual && imagePath != "" {
+		return fmt.Errorf("'--image-path' cannot be used with '--provision %s'", provision)
 	}
 
 	return nil
 }
 
-func runHostCommand(env *azldev.Env, dir string, program string, args ...string) error {
+func runHostCommand(env *azldev.Env, logPath string, dir string, program string, args ...string) error {
 	command := exec.CommandContext(env, program, args...)
 	command.Dir = dir
-	command.Stdout = os.Stdout
+	_, _, err := runCapturedTMTCommand(env, command, logPath, false)
 
-	var stderr bytes.Buffer
-
-	command.Stderr = io.MultiWriter(os.Stderr, &stderr)
-
-	wrapped, err := env.Command(command)
-	if err != nil {
-		return fmt.Errorf("wrap host command %#q:\n%w", program, err)
-	}
-
-	if err := wrapped.Run(env); err != nil {
-		if trimmedStderr := strings.TrimSpace(stderr.String()); trimmedStderr != "" {
-			return fmt.Errorf("run host command %#q:\n%s\n%w", program, trimmedStderr, err)
-		}
-
-		return fmt.Errorf("run host command %#q:\n%w", program, err)
-	}
-
-	return nil
+	return err
 }
 
-func runHostCommandOutput(env *azldev.Env, dir string, program string, args ...string) ([]byte, error) {
+func runHostCommandOutput(env *azldev.Env, logPath string, dir string, program string, args ...string) ([]byte, error) {
 	command := exec.CommandContext(env, program, args...)
 	command.Dir = dir
+	output, _, err := runCapturedTMTCommand(env, command, logPath, true)
 
-	var stderr bytes.Buffer
-
-	command.Stderr = &stderr
-
-	wrapped, err := env.Command(command)
-	if err != nil {
-		return nil, fmt.Errorf("wrap host command %#q:\n%w", program, err)
-	}
-
-	output, err := wrapped.RunAndGetOutput(env)
-	if err != nil {
-		if trimmedStderr := strings.TrimSpace(stderr.String()); trimmedStderr != "" {
-			return nil, fmt.Errorf("run host command %#q:\n%s\n%w", program, trimmedStderr, err)
-		}
-
-		return nil, fmt.Errorf("run host command %#q:\n%w", program, err)
-	}
-
-	return []byte(output), nil
+	return []byte(output), err
 }
 
 // runTMTCommand runs the TMT CLI with the environment produced by
-// [tmtCommandEnv] layered on top of the inherited process environment.
+// [tmtCommandEnv] layered on top of the inherited process environment. The exit
+// code is absent if the process did not start or was terminated by a signal.
 func runTMTCommand(
-	env *azldev.Env, dir string, pluginDir string, tmtProgramPath string, provision string, args ...string,
-) error {
+	env *azldev.Env, logPath string, dir string, pluginDir string, tmtProgramPath string, provision string, args ...string,
+) (*int, error) {
 	command := exec.CommandContext(env, tmtProgramPath, args...)
 	command.Dir = dir
-	command.Stdout = os.Stdout
-	command.Stderr = os.Stderr
 
 	command.Env = append(os.Environ(), tmtCommandEnv(env, pluginDir, provision)...)
+	_, exitCode, err := runCapturedTMTCommand(env, command, logPath, false)
 
-	wrapped, err := env.Command(command)
-	if err != nil {
-		return fmt.Errorf("wrap tmt command:\n%w", err)
-	}
-
-	if err := wrapped.Run(env); err != nil {
-		return fmt.Errorf("run tmt command:\n%w", err)
-	}
-
-	return nil
+	return exitCode, err
 }
 
 // tmtCommandEnv returns the environment variables azldev adds on top of the
@@ -1110,6 +1279,10 @@ func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string
 	var vars []string
 
 	if pluginDir != "" {
+		if inherited := env.OSEnv().Getenv("TMT_PLUGINS"); inherited != "" {
+			pluginDir += string(os.PathListSeparator) + inherited
+		}
+
 		vars = append(vars, "TMT_PLUGINS="+pluginDir)
 	}
 
@@ -1130,31 +1303,25 @@ func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string
 
 // writeTestcloudPlugin installs a tiny TMT plugin which adds a cloud-init
 // workaround before testcloud's readiness check. Azure Linux VM images can run
-// firewalld with no default allowance for testcloud's SSH endpoint.
-func writeTestcloudPlugin(env *azldev.Env, testDir string) (string, error) {
+// firewalld with no default allowance for SSH or session-mode HTTP readiness.
+func writeTestcloudPlugin(env *azldev.Env, pluginDir string) error {
 	workarounds := []string{
 		// Fedora Podman plans use this standard test account for linger and
 		// rootless-container setup. Azure Linux cloud images do not ship it.
 		"id -u fedora >/dev/null 2>&1 || useradd --create-home --groups wheel fedora",
-		"firewall-cmd --add-service=ssh || :",
 	}
 
 	encodedWorkarounds, err := json.Marshal(workarounds)
 	if err != nil {
-		return "", fmt.Errorf("encode testcloud workarounds:\n%w", err)
-	}
-
-	pluginDir := filepath.Join(testDir, "tmt-plugins")
-	if err := env.FS().MkdirAll(pluginDir, fileperms.PublicDir); err != nil {
-		return "", fmt.Errorf("create testcloud plugin directory:\n%w", err)
+		return fmt.Errorf("encode testcloud workarounds:\n%w", err)
 	}
 
 	plugin := fmt.Sprintf(testcloudPluginTemplate, encodedWorkarounds)
 
 	pluginPath := filepath.Join(pluginDir, "azldev_testcloud.py")
 	if err := fileutils.WriteFile(env.FS(), pluginPath, []byte(plugin), fileperms.PrivateFile); err != nil {
-		return "", fmt.Errorf("write testcloud plugin:\n%w", err)
+		return fmt.Errorf("write testcloud plugin:\n%w", err)
 	}
 
-	return pluginDir, nil
+	return nil
 }

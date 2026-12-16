@@ -48,6 +48,9 @@ type ProjectConfig struct {
 	// Definitions of individual tests.
 	Tests map[string]TestDefinition `toml:"tests,omitempty" json:"tests,omitempty" jsonschema:"title=Tests,description=Mapping of test names to configurations"`
 
+	// Project-wide TMT discovery metadata.
+	Tmt *TmtDiscoveryConfig `toml:"tmt,omitempty" json:"tmt,omitempty" jsonschema:"title=TMT discovery,description=Project-wide TMT discovery metadata"`
+
 	// Definitions of named test groups.
 	TestGroups map[string]TestGroup `toml:"test-groups,omitempty" json:"testGroups,omitempty" jsonschema:"title=Test Groups,description=Mapping of test group names to configurations"`
 
@@ -61,6 +64,8 @@ type ProjectConfig struct {
 	RootConfigFilePath string `toml:"-" json:"-"`
 	// Map from component names to groups they belong to; not serialized.
 	GroupsByComponent map[string][]string `toml:"-" json:"-"`
+	// LocklessComponents is the project-root component selection; not serialized.
+	LocklessComponents map[string]bool `toml:"-" json:"-"`
 }
 
 // Constructs a default (empty) project configuration.
@@ -86,23 +91,23 @@ func (cfg *ProjectConfig) Validate() error {
 	return cfg.validate(false)
 }
 
-// validate checks the assembled project configuration. In lock-file-free mode the
-// component definitions are validated here rather than per config file, because
-// override merging lets a single file hold a partial definition.
+// validate checks the assembled project configuration. Lockless component
+// definitions are validated here because a single file may be partial.
 func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
+	return cfg.validateWithSpecComponents(withoutLockfile, nil)
+}
+
+func (cfg *ProjectConfig) validateWithSpecComponents(
+	withoutLockfile bool,
+	specComponentNames map[string]struct{},
+) error {
 	err := projectConfigValidator.Struct(cfg)
 	if err != nil {
 		return fmt.Errorf("config error:\n%w", err)
 	}
 
-	if withoutLockfile {
-		if err := validateComponentStructs(cfg.Components); err != nil {
-			return err
-		}
-
-		if err := validateComponentConfigs(cfg.Components, true); err != nil {
-			return err
-		}
+	if err := cfg.validateLocklessComponents(withoutLockfile); err != nil {
+		return err
 	}
 
 	if err := validateComponentGroupMembership(cfg.ComponentGroups, cfg.Components); err != nil {
@@ -118,6 +123,14 @@ func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
 	}
 
 	if err := validateNewTestReferences(cfg.Tests, cfg.TestGroups, cfg.Components, cfg.Images); err != nil {
+		return err
+	}
+
+	if err := cfg.validateComponentTMT(); err != nil {
+		return err
+	}
+
+	if err := validateTmtDistGit(cfg.Tmt, cfg.Components, specComponentNames); err != nil {
 		return err
 	}
 
@@ -140,11 +153,64 @@ func (cfg *ProjectConfig) validate(withoutLockfile bool) error {
 		return err
 	}
 
-	if err := validateDistroVersionInputs(cfg.Distros, &cfg.Resources, effectiveRepos); err != nil {
+	return validateDistroVersionInputs(cfg.Distros, &cfg.Resources, effectiveRepos)
+}
+
+func (cfg *ProjectConfig) validateComponentTMT() error {
+	for name, component := range cfg.Components {
+		if component.Tests != nil {
+			component.Name = name
+			if err := cfg.ValidateComponentTests(&component); err != nil {
+				return err
+			}
+		}
+	}
+
+	validateDefaults := func(scope string, tests *ComponentTestsConfig) error {
+		if tests == nil || tests.Tmt == nil {
+			return nil
+		}
+
+		_, err := tests.Tmt.testDefinition(scope + "default-component-config.tests.tmt")
+
+		return err
+	}
+	if err := validateDefaults("", cfg.DefaultComponentConfig.Tests); err != nil {
 		return err
 	}
 
+	for name, group := range cfg.ComponentGroups {
+		if err := validateDefaults("component-groups."+name+".", group.DefaultComponentConfig.Tests); err != nil {
+			return err
+		}
+	}
+
+	for name, distro := range cfg.Distros {
+		for versionName, version := range distro.Versions {
+			scope := "distros." + name + ".versions." + versionName + "."
+			if err := validateDefaults(scope, version.DefaultComponentConfig.Tests); err != nil {
+				return err
+			}
+		}
+	}
+
 	return nil
+}
+
+func (cfg *ProjectConfig) validateLocklessComponents(withoutLockfile bool) error {
+	lockless := make(map[string]ComponentConfig)
+
+	for name, component := range cfg.Components {
+		if withoutLockfile || cfg.LocklessComponents[name] {
+			lockless[name] = component
+		}
+	}
+
+	if err := validateComponentStructs(lockless); err != nil {
+		return err
+	}
+
+	return validateComponentConfigs(lockless, true)
 }
 
 // validateImages runs the image-scoped validations: capabilities, architectures,

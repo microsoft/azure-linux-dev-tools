@@ -5,6 +5,7 @@ package agentskill_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"reflect"
 	"strings"
@@ -118,6 +119,13 @@ func TestSkillDocumentUsesBindings(t *testing.T) {
 	// The resolved binding values, not azldev's defaults, appear in the rendered body.
 	assert.Contains(t, doc, "build/locks/<name>.lock")
 	assert.Contains(t, doc, "build/specs/")
+
+	for _, withoutLockfile := range []bool{false, true} {
+		removeDoc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-remove-component", params)
+		require.NoError(t, err)
+		assert.Contains(t, removeDoc, "lockless directories are never")
+		assert.Contains(t, removeDoc, "unlisted names follow locked cleanup rules")
+	}
 }
 
 func TestUpdateComponentSkillStagesRenderedOutputBeforeAmend(t *testing.T) {
@@ -178,6 +186,47 @@ func TestMockSkillDocumentsBootstrapCleanup(t *testing.T) {
 	assert.Contains(t, doc, "matching unique bootstrap directory")
 }
 
+func TestBuildComponentSkillDocumentsTMTArtifactsInBothModes(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-build-component", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "-O json")
+		assert.Contains(t, doc, "relative JUnit paths")
+		assert.Contains(t, doc, "early failures may have logs but no JUnit")
+		assert.Contains(t, doc, "disposable Azure Linux 4 test container")
+	}
+}
+
+func TestBuildComponentSkillDocumentsTMTConnect(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		t.Run(fmt.Sprintf("withoutLockfile=%t", withoutLockfile), func(t *testing.T) {
+			doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-build-component", testParams())
+			require.NoError(t, err)
+			assert.Equal(t, "azldev-build-component", parseFrontmatter(t, doc)["name"])
+
+			doc = strings.Join(strings.Fields(doc), " ")
+			for _, guidance := range []string{
+				"azldev component test <name>",
+				"--rpm <candidate.rpm> --plan /plans/smoke --work-dir <artifacts> -O json",
+				"JSON rows give the test, TMT exit code, artifact directory, and relative JUnit paths.",
+				"Keep the command's nonzero exit status; early failures may have logs but no JUnit.",
+				"--provision connect --guest <host> --port 22 --user <user> --key <private-key>",
+				"Use `--work-dir /var/tmp/azldev-connect`",
+				"Guest, user, and key are required; port defaults to 22.",
+				"Relative key paths use the project directory.",
+				"Use a non-root user with passwordless sudo; tests modify the guest.",
+				"`--rpm` is optional only for connect.",
+				"Caller `TMT_PLUGINS` and `TMT_SSH_*` settings are inherited",
+				"TMT_SSH_STRICT_HOST_KEY_CHECKING=yes",
+				"TMT_SSH_USER_KNOWN_HOSTS_FILE=/absolute/path/to/known_hosts",
+				"Do not use `--provision local` on a development host",
+			} {
+				assert.Contains(t, doc, guidance)
+			}
+		})
+	}
+}
+
 func TestComponentTomlSkillDocumentsRPMDevBumpspecPreview(t *testing.T) {
 	doc, err := agentskill.SkillDocument("azldev-comp-toml", testParams())
 	require.NoError(t, err)
@@ -194,6 +243,247 @@ func TestOverlaysSkillDocumentsSpecEditorDeprecation(t *testing.T) {
 			assert.Contains(t, doc, "The `legacy` editor is deprecated")
 			assert.Contains(t, doc, "The former `experimental` value is no longer accepted")
 		})
+	}
+}
+
+func TestComponentTomlSkillDocumentsPerComponentRenderModes(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-comp-toml", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "`lockless-components.txt` beside the top-level `azldev.toml`")
+		assert.Contains(t, doc, "all others use lock files")
+		assert.Contains(t, doc, "for every command")
+		assert.Contains(t, doc, "Local lockless components skip upstream carryover; Release and changelog remain unchanged")
+		assert.Contains(t, doc, "TOML defining the local spec path")
+		assert.Contains(t, doc, "participate in unchanged-render checks.")
+		assert.Contains(t, doc, "detected from project commits")
+		assert.Contains(t, doc, "It never prompts and never stages or commits")
+		assert.NotContains(t, doc, "--changelog-comment")
+	}
+}
+
+func TestSkillsDocumentDistGitRepo(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "azldev comp dist-git-repo <name> -o <directory>")
+		assert.Contains(t, doc, "--single-branch --no-local")
+		assert.Contains(t, doc, "specs/<lowercase-first-letter>/<name>")
+		assert.Contains(t, doc, "and git-filter-repo")
+	}
+}
+
+func TestSkillsDocumentLocklessRPMContext(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "temporary process-local RPM wrapper sets `_sourcedir` and `_specdir`")
+		assert.Contains(t, doc, "without changing `HOME` or editing the user's `.rpmmacros`")
+		assert.Contains(t, doc, "removed after the invocation")
+	}
+}
+
+func TestSkillsDocumentLocklessBuildAndQuery(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		catalog := agentskill.NewCatalog(withoutLockfile)
+		doc, err := catalog.SkillDocument("azldev", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "`comp query` extracts committed rendered history")
+		assert.Contains(t, doc, "Build macros come only from the committed spec, not live TOML settings")
+		assert.Contains(t, doc, "Lockless `comp prepare-sources` writes directly to `--output-dir`")
+		assert.Contains(t, doc, "including modified and untracked files.")
+		assert.Contains(t, doc, "committed component dist-git files; edits in the existing dist-git directory are")
+		assert.Contains(t, doc, "removes `.git` after successful preparation, preserving it on failure.")
+		assert.Contains(t, doc, "It supports `--skip-overlays`, `--skip-sources`, and `--allow-no-hashes`.")
+		assert.Contains(t, doc, "from `--output-dir`")
+		assert.Contains(t, doc, "locked queries still read the")
+		doc, err = catalog.SkillDocument("azldev-build-component", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "Mock's rpmautospec plugin (Mock 5.3+)")
+		assert.Contains(t, doc, "Uncommitted rendered edits are ignored")
+		assert.Contains(t, doc, "Locked builds retain their existing")
+	}
+}
+
+func TestSkillsDocumentLocklessRender(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev", testParams())
+		require.NoError(t, err)
+		assert.Contains(t, doc, "host `rpmdev-bumpspec`")
+		assert.Contains(t, doc, "`--check-only` stops before bumping or replacing output")
+		assert.Contains(t, doc, "never uses mock.")
+		assert.Contains(t, doc, "Temporary NEVR validation may run host")
+		assert.Contains(t, doc, "`rpmautospec process-distgit` against extracted history, without changing rendered output.")
+		assert.Contains(t, doc, "all prepared dist-git files except `.git`")
+		assert.NotContains(t, doc, "host `spectool` filtering")
+		assert.Contains(t, doc, "prepares the changelog before Release")
+		assert.Contains(t, doc, "it prepends the current release's entry")
+		assert.Contains(t, doc, "runs with uncommitted or untracked files anywhere in the repository")
+		assert.Contains(t, doc, "is always read from committed files only")
+		assert.Contains(t, doc, "Rendering never stages or commits")
+		assert.NotContains(t, doc, "--allow-uncommitted")
+		assert.Contains(t, doc, "Version detection and carryover use the post-overlay spec")
+		assert.Contains(t, doc, "temporarily amended into the upstream HEAD commit")
+		assert.Contains(t, doc, "compares output before the final release bump; `--check-only` stops before that bump")
+		assert.Contains(t, doc, "Unchanged lockless renders require `--no-change-rebuild`")
+		assert.Contains(t, doc, "Local lockless components skip upstream carryover; Release and changelog remain unchanged")
+		assert.Contains(t, doc, "TOML defining the local spec path")
+		assert.Contains(t, doc, "They participate in unchanged-render checks.")
+		assert.Contains(t, doc, "host `date -Is` output")
+		assert.Contains(t, doc, "Upstream non-autorelease rebuilds proceed without a timestamp marker")
+		assert.Contains(t, doc, "must manually update their release and changelog")
+		assert.Contains(t, doc, "ignores this root marker in both existing output and the working upstream checkout")
+		assert.Contains(t, doc, "Lockless failures never write `RENDER_FAILED`")
+		assert.Contains(t, doc, "Recovery discards uncommitted changes in that directory and keeps no backups")
+		assert.Contains(t, doc, "The new NEVR must be equal or higher for a final autorelease spec")
+		assert.Contains(t, doc, "non-autorelease requires a higher NEVR")
+		assert.Contains(t, doc, "detected from project commits")
+		assert.Contains(t, doc, "Autorelease skips `rpmdev-bumpspec`")
+		assert.Contains(t, doc, "Rendering never prompts for a message")
+		assert.NotContains(t, doc, "--changelog-comment")
+		assert.NotContains(t, doc, "--no-git-commit")
+		assert.Contains(t, doc, "`azldev comp make-lockless`")
+		assert.Contains(t, doc, "lexical order")
+		assert.Contains(t, doc, "without blank lines or duplicates")
+		assert.Contains(t, doc, "spaces and tabs after `Release:`")
+	}
+
+	doc, err := agentskill.SkillDocument("azldev-refresh-upstream-commit", testParams())
+	require.NoError(t, err)
+	assert.Contains(t, doc, "Locked renders retain\nworking-tree comparisons")
+	assert.Contains(t, doc, "fully parsed committed TOML")
+	assert.Contains(t, doc, "No — render uses uncommitted inputs directly")
+	assert.Contains(t, doc, "Rendering runs with uncommitted or untracked files anywhere in the repository")
+	assert.Contains(t, doc, "It never\nstages or commits anything")
+	assert.NotContains(t, doc, "--allow-uncommitted")
+	assert.Contains(t, doc, "## RPMAUTOSPEC:")
+	assert.Contains(t, doc, "leading integer of the committed,")
+	assert.Contains(t, doc, "an omitted `-b` stays omitted")
+	assert.Contains(t, doc, "committed file byte-for-byte")
+	assert.Contains(t, doc, "Static release carryover runs only when committed output exists and the version")
+	assert.Contains(t, doc, "Initial autorelease handling does not depend on version changes")
+	assert.Contains(t, doc, "exactly one `Release:` tag in its main package")
+	assert.Contains(t, doc, "Lockless autorelease detection uses RPM's expanded source-package `Release`")
+	assert.Contains(t, doc, "Detection does not rewrite aliases or change `-b` handling")
+	assert.Contains(t, doc, "Locked components retain their existing Release-tag checks")
+	assert.Contains(t, doc, "Follow only one level of indirection, not alias chains")
+	assert.Contains(t, doc, "preserving the reference and unrelated definitions")
+	assert.Contains(t, doc, "Shared main/subpackage aliases are updated only once")
+	assert.Contains(t, doc, "Lockless-only rendering ignores `--clean-stale`")
+	assert.Contains(t, doc, "never reported as stale or removed by cleanup")
+	assert.Contains(t, doc, "use overlays to remove or comment out the extra `Release:` lines")
+	assert.Contains(t, doc, "`Release:` values are not carried over or checked for duplicate tags")
+	assert.Contains(t, doc, "base only when the version is unchanged")
+	assert.Contains(t, doc, "It sets each `%autorelease` tag's base independently to `N + B - 1`")
+	assert.Contains(t, doc, "When the version changes, rendering uses the same per-tag `N + B - 1` calculation")
+	assert.Contains(t, doc, "The committed changelog is still carried over, not regenerated")
+	assert.Contains(t, doc, "A calculated base of `1` omits `-b`")
+	assert.Contains(t, doc, "Changelog handling precedes release preparation and is independent of version")
+	assert.Contains(t, doc, "retains `%autorelease`, `%autochangelog`")
+	assert.Contains(t, doc, "effective upstream distro's `dist-git-branch`")
+	assert.Contains(t, doc, "fetches that historical branch before comparing commits")
+	assert.Contains(t, doc, "fetches that specific commit hash")
+	assert.Contains(t, doc, "update to upstream <component-name> commit <current-hash>")
+	assert.Contains(t, doc, "All prepared dist-git files except `.git` are retained")
+	assert.Contains(t, doc, "immediately after checking out the pinned upstream commit")
+	assert.Contains(t, doc, "that step never repeats the provenance query")
+	assert.Contains(t, doc, "prepares the changelog before Release from the")
+	assert.Contains(t, doc, "Version detection and carryover use the post-overlay spec")
+	assert.Contains(t, doc, "Overlays cannot override the prepared release and changelog")
+	assert.Contains(t, doc, "compares output before the final release bump; `--check-only` stops before that bump")
+	assert.Contains(t, doc, "Unchanged lockless renders require `--no-change-rebuild`")
+	assert.Contains(t, doc, "host `date -Is` output")
+	assert.Contains(t, doc, "Upstream non-autorelease rebuilds proceed without a timestamp marker")
+	assert.Contains(t, doc, "must manually update their release and changelog")
+	assert.Contains(t, doc, "ignores this root marker in both existing output and the working upstream checkout")
+	assert.Contains(t, doc, "Lockless failures never write `RENDER_FAILED`")
+	assert.Contains(t, doc, "Recovery discards uncommitted changes in that directory and keeps no backups")
+	assert.Contains(t, doc, "The new NEVR must be equal or higher for a final autorelease spec")
+	assert.Contains(t, doc, "non-autorelease requires a higher NEVR")
+	assert.Contains(t, doc, "detected from project commits")
+	assert.Contains(t, doc, "Autorelease skips\n`rpmdev-bumpspec`")
+	assert.Contains(t, doc, "it prepends the current release's entry")
+	assert.Contains(t, doc, "Rendering never prompts for a message")
+	assert.NotContains(t, doc, "--changelog-comment")
+	assert.NotContains(t, doc, "--no-git-commit")
+	assert.Contains(t, doc, "`azldev comp make-lockless`")
+	assert.Contains(t, doc, "spaces and tabs after `Release:`")
+	assert.NotContains(t, doc, "git commit --amend")
+	assert.Contains(t, doc, `azldev comp render -p <name> --commit-message "Describe the component changes"`)
+	assert.Contains(t, doc, "Temporary NEVR validation may run host")
+	assert.Contains(t, doc, "`rpmautospec process-distgit` against extracted history, without changing rendered output.")
+}
+
+func TestSkillsDocumentInheritedOverlayDiscovery(t *testing.T) {
+	testCases := []struct {
+		skillName string
+		expected  []string
+	}{
+		{
+			skillName: "azldev-comp-toml",
+			expected: []string{
+				"Do not repeat `overlay-files = [\"overlays/*.overlay.toml\"]` in a component that " +
+					"already inherits that pattern from `default-component-config`.",
+				"Add matching files to its `overlays/` directory instead.",
+			},
+		},
+		{
+			skillName: "azldev-overlays",
+			expected: []string{
+				"If it already inherits `overlay-files = [\"overlays/*.overlay.toml\"]`, add new " +
+					"matching files under the component's `overlays/` directory without changing its `.comp.toml`.",
+				"An explicit list replaces inherited patterns rather than extending them",
+				"`overlay-files = []` disables them.",
+			},
+		},
+		{
+			skillName: "azldev-overlay-metadata",
+			expected: []string{
+				"Reuse the component's existing overlay discovery patterns.",
+				"If defaults already cover `overlays/*.overlay.toml`, add the file there without adding a redundant " +
+					"`overlay-files` declaration to the component TOML.",
+			},
+		},
+	}
+
+	for _, mode := range []struct {
+		name            string
+		withoutLockfile bool
+	}{
+		{name: "default"},
+		{name: "without-lockfile", withoutLockfile: true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			catalog := agentskill.NewCatalog(mode.withoutLockfile)
+
+			for _, testCase := range testCases {
+				t.Run(testCase.skillName, func(t *testing.T) {
+					doc, err := catalog.SkillDocument(testCase.skillName, testParams())
+					require.NoError(t, err)
+
+					doc = strings.Join(strings.Fields(doc), " ")
+					for _, expected := range testCase.expected {
+						assert.Contains(t, doc, expected)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestOverlaysSkillDocumentsLocklessFinalization(t *testing.T) {
+	for _, withoutLockfile := range []bool{false, true} {
+		doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-overlays", testParams())
+		require.NoError(t, err)
+
+		assert.Contains(t, doc, `azldev comp render -p <name> --commit-message "Describe the overlay changes"`)
+
+		if !withoutLockfile {
+			assert.Contains(t, doc, "For a locked component, finalize the lock and changelog")
+		}
+
+		assert.Contains(t, doc, "For a lockless component, stage and commit the overlay inputs and rendered")
+		assert.Contains(t, doc, "Do not update its lock file or re-render after committing")
 	}
 }
 
@@ -585,18 +875,18 @@ func TestImageSkillCoversCapabilities(t *testing.T) {
 }
 
 // TestCatalog_SkillsByMode verifies that each mode advertises the skill describing
-// how it maintains resolved component state, and only that one.
+// how it maintains resolved component state, including both workflows by default.
 func TestCatalog_SkillsByMode(t *testing.T) {
 	defaultNames := skillNamesOf(agentskill.NewCatalog(false))
 	assert.Contains(t, defaultNames, "azldev-update-component")
-	assert.NotContains(t, defaultNames, "azldev-refresh-upstream-commit")
+	assert.Contains(t, defaultNames, "azldev-refresh-upstream-commit")
 
 	withoutLockfileNames := skillNamesOf(agentskill.NewCatalog(true))
 	assert.Contains(t, withoutLockfileNames, "azldev-refresh-upstream-commit")
 	assert.NotContains(t, withoutLockfileNames, "azldev-update-component")
 
 	// The two catalogs otherwise describe the same set of skills, in the same order.
-	assert.Len(t, withoutLockfileNames, len(defaultNames))
+	assert.Len(t, withoutLockfileNames, len(defaultNames)-1)
 }
 
 // TestCatalog_SkillContentByMode verifies that the rendered skill bodies describe
