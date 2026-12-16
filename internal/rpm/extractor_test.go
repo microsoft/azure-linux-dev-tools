@@ -98,19 +98,9 @@ func getFileStream(t *testing.T, filePath string) io.ReadCloser {
 }
 
 func TestNewRPMExtractor(t *testing.T) {
-	t.Run("valid filesystem succeeds", func(t *testing.T) {
-		extractor, err := rpm.NewRPMExtractorImpl(afero.NewMemMapFs())
-		require.NoError(t, err)
+	extractor := rpm.NewRPMExtractorImpl()
 
-		assert.NotNil(t, extractor)
-	})
-
-	t.Run("nil filesystem fails", func(t *testing.T) {
-		extractor, err := rpm.NewRPMExtractorImpl(nil)
-		require.Error(t, err)
-
-		assert.Nil(t, extractor)
-	})
+	assert.NotNil(t, extractor)
 }
 
 func TestExtractSucceedsForValidRPM(t *testing.T) {
@@ -125,15 +115,12 @@ func TestExtractSucceedsForValidRPM(t *testing.T) {
 	tmpDir := t.TempDir()
 	destDir := filepath.Join(tmpDir, "output")
 
-	localFS := afero.NewOsFs()
-	extractor, err := rpm.NewRPMExtractorImpl(localFS)
-	require.NoError(t, err)
-	require.NotNil(t, extractor)
+	extractor := rpm.NewRPMExtractorImpl()
 
-	err = extractor.Extract(testRPMStream, destDir)
+	err := extractor.Extract(testRPMStream, destDir)
 	require.NoError(t, err)
 
-	entries, err := afero.ReadDir(localFS, destDir)
+	entries, err := os.ReadDir(destDir)
 	require.NoError(t, err)
 	assert.Len(t, entries, len(expectedFiles))
 
@@ -149,27 +136,20 @@ func TestExtractFailsForNonRPMFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	destDir := filepath.Join(tmpDir, "output")
 
-	localFS := afero.NewOsFs()
-	extractor, err := rpm.NewRPMExtractorImpl(localFS)
-	require.NoError(t, err)
-	require.NotNil(t, extractor)
+	extractor := rpm.NewRPMExtractorImpl()
 
-	err = extractor.Extract(testTxtStream, destDir)
+	err := extractor.Extract(testTxtStream, destDir)
 	require.Error(t, err)
 
-	exists, err := afero.DirExists(localFS, destDir)
-	require.NoError(t, err)
-	assert.False(t, exists)
+	_, statErr := os.Stat(destDir)
+	assert.True(t, os.IsNotExist(statErr))
 }
 
 func TestExtractFailureSimulation(t *testing.T) {
 	tmpDir := t.TempDir()
 	destDir := filepath.Join(tmpDir, "output")
 
-	localFS := afero.NewOsFs()
-	extractor, err := rpm.NewRPMExtractorImpl(localFS)
-	require.NoError(t, err)
-	require.NotNil(t, extractor)
+	extractor := rpm.NewRPMExtractorImpl()
 
 	t.Run("nil stream should fail", func(t *testing.T) {
 		err := extractor.Extract(nil, destDir)
@@ -190,38 +170,29 @@ func TestExtractCorruptedData(t *testing.T) {
 	destDir := filepath.Join(tmpDir, "output")
 
 	t.Run("truncated header fails gracefully", func(t *testing.T) {
-		localFS := afero.NewOsFs()
-
-		extractor, err := rpm.NewRPMExtractorImpl(localFS)
-		require.NoError(t, err)
+		extractor := rpm.NewRPMExtractorImpl()
 
 		corruptData := strings.NewReader("\xed\xab\xee\xdb\x03\x00")
 
-		err = extractor.Extract(io.NopCloser(corruptData), destDir)
+		err := extractor.Extract(io.NopCloser(corruptData), destDir)
 		require.Error(t, err)
 	})
 
 	t.Run("random bytes fail gracefully", func(t *testing.T) {
-		localFS := afero.NewOsFs()
-
-		extractor, err := rpm.NewRPMExtractorImpl(localFS)
-		require.NoError(t, err)
+		extractor := rpm.NewRPMExtractorImpl()
 
 		randomData := strings.NewReader("this is definitely not an RPM file with random garbage content")
 
-		err = extractor.Extract(io.NopCloser(randomData), destDir)
+		err := extractor.Extract(io.NopCloser(randomData), destDir)
 		require.Error(t, err)
 	})
 
 	t.Run("empty stream fails gracefully", func(t *testing.T) {
-		localFS := afero.NewOsFs()
-
-		extractor, err := rpm.NewRPMExtractorImpl(localFS)
-		require.NoError(t, err)
+		extractor := rpm.NewRPMExtractorImpl()
 
 		emptyData := strings.NewReader("")
 
-		err = extractor.Extract(io.NopCloser(emptyData), destDir)
+		err := extractor.Extract(io.NopCloser(emptyData), destDir)
 		require.Error(t, err)
 	})
 }

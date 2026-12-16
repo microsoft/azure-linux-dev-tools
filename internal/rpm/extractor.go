@@ -13,16 +13,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/cavaliergopher/cpio"
 	rpmlib "github.com/cavaliergopher/rpm"
 	"github.com/klauspost/compress/gzip"
 	"github.com/klauspost/compress/zstd"
-	"github.com/microsoft/azure-linux-dev-tools/internal/global/opctx"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/defers"
-	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
-	"github.com/spf13/afero"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
 	"github.com/ulikunitz/xz"
 	"github.com/ulikunitz/xz/lzma"
 )
@@ -34,26 +31,14 @@ type RPMExtractor interface {
 }
 
 // RPMExtractorImpl implements [RPMExtractor].
-type RPMExtractorImpl struct {
-	fs       opctx.FS
-	fsLinker afero.Linker
-}
+type RPMExtractorImpl struct{}
 
 // Ensure RPMExtractorImpl implements [RPMExtractor].
 var _ RPMExtractor = (*RPMExtractorImpl)(nil)
 
-// NewRPMExtractorImpl creates a new RPMExtractor instance with the provided file system.
-func NewRPMExtractorImpl(fs opctx.FS) (RPMExtractor, error) {
-	if fs == nil {
-		return nil, errors.New("file system cannot be nil")
-	}
-
-	linker, _ := fs.(afero.Linker)
-
-	return &RPMExtractorImpl{
-		fs:       fs,
-		fsLinker: linker,
-	}, nil
+// NewRPMExtractorImpl creates a new RPMExtractor instance.
+func NewRPMExtractorImpl() RPMExtractor {
+	return &RPMExtractorImpl{}
 }
 
 // Extract extracts the contents of an RPM file to the specified destination directory
@@ -98,41 +83,27 @@ func (e *RPMExtractorImpl) Extract(rpmStream io.Reader, destinationPath string) 
 	return nil
 }
 
-func containedPath(destinationPath, name string) (string, error) {
-	target := filepath.Join(destinationPath, name)
-
-	rel, err := filepath.Rel(destinationPath, target)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return "", fmt.Errorf("cpio entry %#q escapes destination %#q", name, destinationPath)
+func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, destinationPath string) (err error) {
+	if err := os.MkdirAll(destinationPath, fileperms.PublicDir); err != nil {
+		return fmt.Errorf("creating destination %#q:\n%w", destinationPath, err)
 	}
 
-	return target, nil
-}
-
-func validateSymlinkTarget(name, linkname string) error {
-	if filepath.IsAbs(linkname) {
-		return fmt.Errorf("cpio symlink %#q has absolute target %#q", name, linkname)
+	root, err := os.OpenRoot(destinationPath)
+	if err != nil {
+		return fmt.Errorf("opening destination root %#q:\n%w", destinationPath, err)
 	}
+	defer defers.HandleDeferError(root.Close, &err)
 
-	resolved := filepath.Clean(filepath.Join(filepath.Dir(name), linkname))
-	if resolved == ".." || strings.HasPrefix(resolved, ".."+string(os.PathSeparator)) {
-		return fmt.Errorf("cpio symlink %#q resolves to non-local path %#q (target %#q)", name, resolved, linkname)
-	}
-
-	return nil
-}
-
-func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, destinationPath string) error {
 	cpioReader := cpio.NewReader(payloadReader)
 
 	for {
-		hdr, err := cpioReader.Next()
-		if errors.Is(err, io.EOF) {
-			break // No more files
+		hdr, readErr := cpioReader.Next()
+		if errors.Is(readErr, io.EOF) {
+			break
 		}
 
-		if err != nil {
-			return fmt.Errorf("failed reading cpio header:\n%w", err)
+		if readErr != nil {
+			return fmt.Errorf("failed reading cpio header:\n%w", readErr)
 		}
 
 		if !e.isSupportedFileType(hdr) {
@@ -147,15 +118,15 @@ func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, desti
 			"size", hdr.Size,
 			"mode", hdr.FileInfo().Mode())
 
-		targetPath, err := containedPath(destinationPath, hdr.Name)
-		if err != nil {
-			return err
+		name := filepath.Clean(hdr.Name)
+		if name == "." {
+			continue
 		}
 
 		if hdr.Mode.IsDir() {
-			err = e.fs.MkdirAll(targetPath, hdr.FileInfo().Mode())
+			err = e.extractDirectory(root, name, hdr.FileInfo().Mode())
 		} else {
-			err = e.extractNonDir(hdr, targetPath, cpioReader)
+			err = e.extractNonDir(root, hdr, name, cpioReader)
 		}
 
 		if err != nil {
@@ -166,44 +137,55 @@ func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, desti
 	return nil
 }
 
-func (e *RPMExtractorImpl) extractNonDir(hdr *cpio.Header, targetPath string, cpioReader *cpio.Reader) error {
-	dirName := filepath.Dir(targetPath)
+func (e *RPMExtractorImpl) extractDirectory(root *os.Root, name string, mode os.FileMode) error {
+	if err := root.MkdirAll(name, mode); err != nil {
+		return fmt.Errorf("failed to create directory %#q:\n%w", name, err)
+	}
 
-	err := fileutils.MkdirAll(e.fs, dirName)
-	if err != nil {
-		return fmt.Errorf("failed to create target file directory %#q:\n%w", dirName, err)
+	return nil
+}
+
+func (e *RPMExtractorImpl) extractNonDir(root *os.Root, hdr *cpio.Header, name string, cpioReader *cpio.Reader) error {
+	dirName := filepath.Dir(name)
+	if dirName != "." {
+		if err := root.MkdirAll(dirName, fileperms.PublicDir); err != nil {
+			return fmt.Errorf("failed to create target file directory %#q:\n%w", dirName, err)
+		}
 	}
 
 	if hdr.Mode.IsRegular() {
-		err := e.extractRegularFile(hdr, targetPath, cpioReader)
-		if err != nil {
-			return fmt.Errorf("failed to extract regular file %#q:\n%w", hdr.Name, err)
-		}
-	} else {
-		if err := validateSymlinkTarget(hdr.Name, hdr.Linkname); err != nil {
-			return err
-		}
+		return e.extractRegularFile(root, hdr, name, cpioReader)
+	}
 
-		err := e.fsLinker.SymlinkIfPossible(hdr.Linkname, targetPath)
-		if err != nil {
-			return fmt.Errorf("failed to create symlink %#q for %#q:\n%w", hdr.Linkname, targetPath, err)
-		}
+	if filepath.IsAbs(hdr.Linkname) {
+		return fmt.Errorf("cpio symlink %#q has absolute target %#q", name, hdr.Linkname)
+	}
+
+	resolved := filepath.Clean(filepath.Join(filepath.Dir(name), hdr.Linkname))
+	if !filepath.IsLocal(resolved) {
+		return fmt.Errorf("cpio symlink %#q resolves to non-local path %#q (target %#q)", name, resolved, hdr.Linkname)
+	}
+
+	if err := root.Symlink(hdr.Linkname, name); err != nil {
+		return fmt.Errorf("failed to create symlink %#q for %#q:\n%w", hdr.Linkname, name, err)
 	}
 
 	return nil
 }
 
 func (e *RPMExtractorImpl) extractRegularFile(
-	hdr *cpio.Header, targetPath string, cpioReader *cpio.Reader,
+	root *os.Root, hdr *cpio.Header, name string, cpioReader *cpio.Reader,
 ) (err error) {
-	outFile, err := e.fs.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, hdr.FileInfo().Mode())
+	mode := hdr.FileInfo().Mode()
+
+	outFile, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
-		return fmt.Errorf("failed to create file %#q:\n%w", targetPath, err)
+		return fmt.Errorf("failed to create file %#q:\n%w", name, err)
 	}
 	defer defers.HandleDeferError(outFile.Close, &err)
 
 	if _, err := io.Copy(outFile, cpioReader); err != nil {
-		return fmt.Errorf("failed to write file %#q:\n%w", targetPath, err)
+		return fmt.Errorf("failed to write file %#q:\n%w", name, err)
 	}
 
 	return nil
@@ -247,13 +229,9 @@ func getDecompressor(compression string, fileReader io.Reader) (io.ReadCloser, e
 }
 
 // isSupportedFileType checks if the file type is supported for extraction.
-// Currently we support regular files and directories.
-// Symbolic links are also supported if the filesystem supports linking.
+// Currently we support regular files, directories, and symbolic links.
 func (e *RPMExtractorImpl) isSupportedFileType(hdr *cpio.Header) bool {
-	linksSupported := e.fsLinker != nil
-	fileIsLink := hdr.FileInfo().Mode()&os.ModeSymlink != 0
-
 	return hdr.Mode.IsRegular() ||
 		hdr.Mode.IsDir() ||
-		(linksSupported && fileIsLink)
+		hdr.FileInfo().Mode()&os.ModeSymlink != 0
 }

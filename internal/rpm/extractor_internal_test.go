@@ -5,96 +5,165 @@ package rpm
 
 import (
 	"bytes"
-	"strings"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/cavaliergopher/cpio"
-	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestContainedPath(t *testing.T) {
-	testCases := map[string]struct {
-		name      string
-		wantError bool
-	}{
-		"plain file":         {name: "usr/bin/tool", wantError: false},
-		"current dir":        {name: "./file", wantError: false},
-		"parent traversal":   {name: "../escaped.txt", wantError: true},
-		"deep traversal":     {name: "../../../etc/profile", wantError: true},
-		"embedded traversal": {name: "usr/../../escaped", wantError: true},
-		"rooted traversal":   {name: "/../escaped", wantError: true},
-	}
+func newTestExtractor(t *testing.T) (*RPMExtractorImpl, string, string) {
+	t.Helper()
 
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			got, err := containedPath("/dest", testCase.name)
-			if testCase.wantError {
-				require.Error(t, err)
+	tmpDir := t.TempDir()
+	destDir := filepath.Join(tmpDir, "dest")
+	require.NoError(t, os.MkdirAll(destDir, 0o755))
 
-				return
-			}
-
-			require.NoError(t, err)
-			assert.True(t, got == "/dest" || strings.HasPrefix(got, "/dest/"),
-				"contained path %#q must stay under the destination", got)
-		})
-	}
+	return &RPMExtractorImpl{}, destDir, tmpDir
 }
 
-func TestValidateSymlinkTarget(t *testing.T) {
-	testCases := map[string]struct {
-		name      string
-		linkname  string
-		wantError bool
-	}{
-		"local sibling":      {name: "a/link", linkname: "target", wantError: false},
-		"local subdir":       {name: "a/link", linkname: "../a/target", wantError: false},
-		"absolute target":    {name: "a/link", linkname: "/etc/passwd", wantError: true},
-		"escaping target":    {name: "a/link", linkname: "../../outside", wantError: true},
-		"escaping from root": {name: "link", linkname: "../outside", wantError: true},
-	}
+func writeCpioSymlink(t *testing.T, writer *cpio.Writer, name, linkname string) {
+	t.Helper()
 
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			err := validateSymlinkTarget(testCase.name, testCase.linkname)
-			if testCase.wantError {
-				require.Error(t, err)
+	require.NoError(t, writer.WriteHeader(&cpio.Header{
+		Name:     name,
+		Mode:     cpio.TypeSymlink | 0o777,
+		Linkname: linkname,
+		Size:     int64(len(linkname)),
+	}))
+	_, err := writer.Write([]byte(linkname))
+	require.NoError(t, err)
+}
 
-				return
-			}
+func writeCpioRegularFile(t *testing.T, writer *cpio.Writer, name string, data []byte) {
+	t.Helper()
 
-			require.NoError(t, err)
-		})
-	}
+	require.NoError(t, writer.WriteHeader(&cpio.Header{
+		Name: name,
+		Mode: cpio.TypeReg | 0o644,
+		Size: int64(len(data)),
+	}))
+	_, err := writer.Write(data)
+	require.NoError(t, err)
 }
 
 func TestExtractArchiveContentsRejectsTraversal(t *testing.T) {
 	var payload bytes.Buffer
 
 	writer := cpio.NewWriter(&payload)
-	data := []byte("owned")
-	require.NoError(t, writer.WriteHeader(&cpio.Header{
-		Name: "../escaped.txt",
-		Mode: cpio.TypeReg | 0o644,
-		Size: int64(len(data)),
-	}))
-	_, err := writer.Write(data)
-	require.NoError(t, err)
+	writeCpioRegularFile(t, writer, "../escaped.txt", []byte("owned"))
 	require.NoError(t, writer.Close())
 
-	memFS := afero.NewMemMapFs()
-	require.NoError(t, memFS.MkdirAll("/work/dest", 0o755))
+	extractor, destDir, tmpDir := newTestExtractor(t)
 
-	linker, _ := interface{}(memFS).(afero.Linker)
-	extractor := &RPMExtractorImpl{fs: memFS, fsLinker: linker}
-
-	err = extractor.extractArchiveContents(&payload, "/work/dest")
+	err := extractor.extractArchiveContents(&payload, destDir)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "escapes destination")
 
-	escaped, statErr := afero.Exists(memFS, "/work/escaped.txt")
-	require.NoError(t, statErr)
-	assert.False(t, escaped, "the traversing entry must not be written outside the destination")
+	escaped := filepath.Join(tmpDir, "escaped.txt")
+	_, statErr := os.Stat(escaped)
+	assert.True(t, os.IsNotExist(statErr), "the traversing entry must not be written outside the destination")
+}
+
+func TestExtractArchiveContentsRejectsSymlinkTraversal(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioSymlink(t, writer, "escape", "../outside")
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, tmpDir := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.Error(t, err)
+
+	escaped := filepath.Join(tmpDir, "outside")
+	_, statErr := os.Stat(escaped)
+	assert.True(t, os.IsNotExist(statErr), "symlink target must not escape the destination")
+}
+
+func TestExtractArchiveContentsRejectsAbsoluteSymlink(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioSymlink(t, writer, "escape", "/etc/passwd")
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, _ := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.Error(t, err)
+}
+
+func TestExtractArchiveContentsAcceptsValidSymlink(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioSymlink(t, writer, "usr/bin/link", "../bin/target")
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, _ := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.NoError(t, err)
+
+	linkPath := filepath.Join(destDir, "usr/bin/link")
+	target, err := os.Readlink(linkPath)
+	require.NoError(t, err)
+	assert.Equal(t, "../bin/target", target)
+}
+
+func TestExtractArchiveContentsAcceptsValidFile(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioRegularFile(t, writer, "usr/bin/tool", []byte("hello world"))
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, _ := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.NoError(t, err)
+
+	filePath := filepath.Join(destDir, "usr/bin/tool")
+	content, err := os.ReadFile(filePath)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("hello world"), content)
+}
+
+func TestExtractArchiveContentsRejectsSymlinkChain(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioSymlink(t, writer, "a", ".")
+	writeCpioSymlink(t, writer, "b", "a/..")
+	writeCpioRegularFile(t, writer, "b/escaped.txt", []byte("owned"))
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, tmpDir := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.Error(t, err)
+
+	escaped := filepath.Join(tmpDir, "escaped.txt")
+	_, statErr := os.Stat(escaped)
+	assert.True(t, os.IsNotExist(statErr), "the symlink chain must not write outside the destination")
+}
+
+func TestExtractArchiveContentsRejectsRootedEntryName(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioRegularFile(t, writer, "/escaped.txt", []byte("owned"))
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, tmpDir := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.Error(t, err)
+
+	escaped := filepath.Join(tmpDir, "escaped.txt")
+	_, statErr := os.Stat(escaped)
+	assert.True(t, os.IsNotExist(statErr), "the rooted entry name must not be written outside the destination")
 }
