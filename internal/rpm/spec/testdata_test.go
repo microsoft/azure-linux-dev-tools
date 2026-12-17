@@ -229,7 +229,7 @@ func TestStructuralParserSyntheticRoundTripsAreDeterministic(t *testing.T) {
 func syntheticSpec(rng *rand.Rand, branches int) string {
 	var output strings.Builder
 	output.WriteString("Name: synthetic\n%global flags \\\n  --seed=")
-	output.WriteRune(rune('0' + rng.IntN(10)))
+	output.WriteString(strconv.Itoa(rng.IntN(10)))
 	output.WriteString("\n")
 
 	for branch := range branches {

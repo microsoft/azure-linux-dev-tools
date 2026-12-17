@@ -32,6 +32,7 @@ func setDummyLogger(logBuffer *bytes.Buffer) *slog.Logger {
 	}))
 
 	oldDefault := slog.Default()
+
 	slog.SetDefault(logger)
 
 	return oldDefault

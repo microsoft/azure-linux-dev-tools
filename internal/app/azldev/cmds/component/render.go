@@ -504,14 +504,15 @@ func parallelPrepare(
 		switch {
 		case result.Cancelled:
 			// Worker never started — ctx ended before parmap reached it.
-			compName := comps[idx].GetName()
+			// parmap returns one result per comp and results has len(comps), so idx is in range.
+			compName := comps[idx].GetName() //nolint:gosec // G602 false positive; see above.
 
 			compOutputDir, nameErr := components.RenderedSpecDir(options.OutputDir, compName)
 			if nameErr != nil {
 				compOutputDir = "(invalid)"
 			}
 
-			results[idx] = &RenderResult{
+			results[idx] = &RenderResult{ //nolint:gosec // G602 false positive; see above.
 				Component: compName,
 				OutputDir: compOutputDir,
 				Status:    renderStatusCancelled,
@@ -519,7 +520,7 @@ func parallelPrepare(
 				lockless:  env.ComponentWithoutLockfile(compName),
 			}
 		case result.Value.result != nil:
-			results[idx] = result.Value.result
+			results[idx] = result.Value.result //nolint:gosec // G602 false positive; see above.
 		default:
 			result.Value.prepared.index = idx
 			if update := result.Value.prepared.update; update != nil {

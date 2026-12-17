@@ -851,7 +851,7 @@ func (r *Runner) getBaseArgs() (args []string) {
 	}
 
 	if len(r.bindMounts) > 0 {
-		pairs := []string{}
+		pairs := make([]string, 0, len(r.bindMounts))
 
 		for _, bindMount := range r.bindMounts {
 			pairs = append(pairs, fmt.Sprintf(`("%s", "%s")`, bindMount.hostPath, bindMount.mockRootPath))

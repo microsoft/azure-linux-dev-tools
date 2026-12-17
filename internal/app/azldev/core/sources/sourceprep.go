@@ -577,14 +577,12 @@ func (p *sourcePreparerImpl) collectOverlays(
 ) []projectconfig.ComponentOverlay {
 	config := component.GetConfig()
 
-	var allOverlays []projectconfig.ComponentOverlay
-
-	allOverlays = append(allOverlays, macroOverlays...)
-	allOverlays = append(allOverlays, config.Overlays...)
-	allOverlays = append(allOverlays, synthesizeCheckSkipOverlays(config.Build.Check)...)
-	allOverlays = append(allOverlays, generateFileHeaderOverlay()...)
-
-	return allOverlays
+	return slices.Concat(
+		macroOverlays,
+		config.Overlays,
+		synthesizeCheckSkipOverlays(config.Build.Check),
+		generateFileHeaderOverlay(),
+	)
 }
 
 // initSourcesRepo initializes a new git repository in sourcesDirPath, stages all files,

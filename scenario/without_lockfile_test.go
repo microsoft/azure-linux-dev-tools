@@ -61,7 +61,6 @@ func TestLocklessComponents_LockValidationFlagAvailable(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, defaultResults.ExitCode)
 	assert.Contains(t, defaultResults.Stdout, "--skip-lock-validation")
-
 }
 
 func TestLocklessComponents_AgentSkillsCoverBothWorkflows(t *testing.T) {
@@ -76,7 +75,6 @@ func TestLocklessComponents_AgentSkillsCoverBothWorkflows(t *testing.T) {
 	require.Zero(t, defaultResults.ExitCode)
 	assert.Contains(t, defaultResults.Stdout, "azldev-update-component")
 	assert.Contains(t, defaultResults.Stdout, "azldev-refresh-upstream-commit")
-
 }
 
 func TestLocklessComponents_ComponentChanged(t *testing.T) {

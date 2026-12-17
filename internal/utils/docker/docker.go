@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/global/opctx"
@@ -54,11 +55,7 @@ func RunDocker(ctx context.Context, cmdFactory opctx.CmdFactory, dockerArgs []st
 		return "", err
 	}
 
-	var args []string
-
-	args = append(args, dockerArgs...)
-	args = append(args, containerTag)
-	args = append(args, entryPointArgs...)
+	args := slices.Concat(dockerArgs, []string{containerTag}, entryPointArgs)
 
 	var stderr strings.Builder
 

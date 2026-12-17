@@ -68,9 +68,9 @@ func TestTMTVirtualProvisioning(t *testing.T) {
 			"AZL_TMT_CONTAINER_WORK_ROOT": filepath.Join("/var/tmp/tmt", filepath.Base(artifactDir)),
 			"AZL_TMT_CONTAINER_RPM":       rpmContainerPath,
 			"AZL_TMT_RUN_ID":              runID,
-			tmtImageRevisionEnv:            inputs.imageRevision,
+			tmtImageRevisionEnv:           inputs.imageRevision,
 		}).
-		WithTimeout(22 * time.Minute).
+		WithTimeout(22*time.Minute).
 		InContainer().
 		WithDockerfile("Dockerfile.tmt").
 		WithInit().

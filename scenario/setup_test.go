@@ -43,4 +43,3 @@ To make it permanent, edit /etc/selinux/config and set:
 	// Run the tests
 	os.Exit(m.Run())
 }
-

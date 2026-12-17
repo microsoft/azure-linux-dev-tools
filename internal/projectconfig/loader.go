@@ -455,7 +455,7 @@ func mergeImages(resolvedCfg *ProjectConfig, loadedCfg *ConfigFile) error {
 		image.Name = imageName
 		image.SourceConfigFile = loadedCfg
 
-		resolvedCfg.Images[imageName] = *(image.WithAbsolutePaths(loadedCfg.dir))
+		resolvedCfg.Images[imageName] = *image.WithAbsolutePaths(loadedCfg.dir)
 	}
 
 	return nil
