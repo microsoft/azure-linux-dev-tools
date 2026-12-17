@@ -53,7 +53,7 @@ func TestConnectValidationBeforeSetup(t *testing.T) {
 
 func TestConnectionFlagsRejectedByOtherProvisioners(t *testing.T) {
 	for _, provision := range []string{"virtual", "local"} {
-		for _, flag := range []string{"guest", "user", "key", "port"} {
+		for _, flag := range []string{"guest", "key", "port"} {
 			t.Run(provision+"/"+flag, func(t *testing.T) {
 				env := reportTestEnv(t)
 				cmd := component.NewComponentTestCmd()
@@ -77,6 +77,51 @@ func TestConnectionFlagsRejectedByOtherProvisioners(t *testing.T) {
 			assert.Empty(t, env.CommandsExecuted)
 		})
 	}
+}
+
+func TestVirtualUserOption(t *testing.T) {
+	for _, test := range []struct {
+		provision string
+		user      string
+		want      string
+	}{
+		{provision: "virtual", user: "", want: "must name a non-root account"},
+		{provision: "virtual", user: " ", want: "must name a non-root account"},
+		{provision: "virtual", user: "root", want: "must name a non-root account"},
+		{provision: "local", user: "tester", want: "requires '--provision virtual'"},
+	} {
+		t.Run(test.provision+"/"+test.user, func(t *testing.T) {
+			env := reportTestEnv(t)
+			cmd := component.NewComponentTestCmd()
+			cmd.SetArgs([]string{
+				testTMTComponentName, "--provision", test.provision, "--user", test.user, "--rpm", testRPMPath,
+			})
+
+			require.ErrorContains(t, cmd.ExecuteContext(env.Env), test.want)
+			assert.Empty(t, env.CommandsExecuted)
+		})
+	}
+
+	env := reportTestEnv(t)
+	cmd := component.NewComponentTestCmd()
+	cmd.SetArgs([]string{
+		testTMTComponentName, "--provision", "virtual", "--user", "tester",
+		"--image-path", testImagePath, "--rpm", testRPMPath,
+		"--source-dir", "/source", "--work-dir", "/project/work", "--plan", "/plans/all",
+	})
+	require.NoError(t, cmd.ExecuteContext(env.Env))
+
+	var command []string
+
+	for _, args := range env.CommandsExecuted {
+		if filepath.Base(args[0]) == tmtProgram && slices.Contains(args, "run") {
+			command = args
+		}
+	}
+
+	userIndex := slices.Index(command, "--user")
+	require.GreaterOrEqual(t, userIndex, 0)
+	assert.Equal(t, "tester", command[userIndex+1])
 }
 
 func TestConnectCommandAndReports(t *testing.T) {

@@ -24,10 +24,6 @@ func TestTMTVirtualProvisioning(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping long test")
 	}
-	if os.Getenv(tmtEnableEnv) == "" {
-		t.Skip("quarantined; set TESTING_ENABLE_TMT_VIRTUAL_E2E=1 to reproduce the virtual TMT regression")
-	}
-
 	kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
 	if os.IsNotExist(err) {
 		t.Skip("virtual TMT requires /dev/kvm")

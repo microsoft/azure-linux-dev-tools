@@ -17,7 +17,6 @@ const (
 	tmtImageEnv         = "AZL_TMT_IMAGE"
 	tmtRPMEnv           = "AZL_TMT_RPM"
 	tmtImageRevisionEnv = "AZL_TMT_IMAGE_REVISION"
-	tmtEnableEnv        = "TESTING_ENABLE_TMT_VIRTUAL_E2E"
 )
 
 type tmtVirtualInputs struct {

@@ -355,7 +355,7 @@ func TestFlattenHardwareConstraintsRejectsBooleanGroups(t *testing.T) {
 	require.ErrorContains(t, err, "cannot be safely overridden")
 }
 
-func TestResolvedPlanHardwareArgsDryRunSkipsPlanExport(t *testing.T) {
+func TestExportedPlanProvisionDryRunSkipsPlanExport(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 	dryRunOptions := azldev.NewEnvOptions()
 	dryRunOptions.ProjectDir = testProjectDir
@@ -372,13 +372,13 @@ func TestResolvedPlanHardwareArgsDryRunSkipsPlanExport(t *testing.T) {
 		return "", errors.New("plan export must not run during dry-run")
 	}
 
-	args, err := resolvedPlanHardwareArgs(
+	provision, err := exportedPlanProvision(
 		dryRunEnv, "/work/repo", "/work/tmt", "/plans/smoke", "",
 	)
 
 	require.NoError(t, err)
 	assert.False(t, called)
-	assert.Equal(t, []string{"boot.method = uefi"}, args)
+	assert.Empty(t, provision)
 }
 
 func TestAbsoluteProjectPath(t *testing.T) {
@@ -1086,7 +1086,8 @@ func TestComponentTMTArgsPreservesNativePlanSteps(t *testing.T) {
 		"/work/tmt",
 		tmtRunSettings{
 			Provision: ProvisionVirtual, ImagePath: "/path/to/image.qcow2",
-			RPMs: []string{"/rpms/component.rpm", "/rpms/component-tests.rpm"},
+			Connection: ConnectionOptions{User: "azureuser"},
+			RPMs:       []string{"/rpms/component.rpm", "/rpms/component-tests.rpm"},
 		},
 		[]string{"memory >= 4 GB", "boot.method = uefi"},
 	)
@@ -1094,7 +1095,7 @@ func TestComponentTMTArgsPreservesNativePlanSteps(t *testing.T) {
 	assert.Equal(t, []string{
 		"run", "--all", "--keep", "--id", "/work/tmt", "--workdir-root", "/work/workdir-root",
 		"plan", "--name", "^/plans/smoke$",
-		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2",
+		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2", "--user", "azureuser",
 		"--hardware", "memory >= 4 GB", "--hardware", "boot.method = uefi",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
@@ -1112,7 +1113,8 @@ func TestComponentTMTArgsVirtualProvisioner(t *testing.T) {
 		"/work/tmt",
 		tmtRunSettings{
 			Provision: ProvisionVirtual, ImagePath: "/path/to/image.qcow2",
-			RPMs: []string{"/rpms/component.rpm"},
+			Connection: ConnectionOptions{User: "tester"},
+			RPMs:       []string{"/rpms/component.rpm"},
 		},
 		[]string{"boot.method = uefi"},
 	)
@@ -1120,7 +1122,7 @@ func TestComponentTMTArgsVirtualProvisioner(t *testing.T) {
 	assert.Equal(t, []string{
 		"run", "--all", "--keep", "--id", "/work/tmt", "--workdir-root", "/work/workdir-root",
 		"plan", "--name", "^/plans/smoke$",
-		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2",
+		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2", "--user", "tester",
 		"--hardware", "boot.method = uefi",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
@@ -1226,7 +1228,7 @@ func TestComponentTMTArgsAnchorsPlanName(t *testing.T) {
 	assert.NotContains(t, args, "/plans/tests")
 }
 
-func TestExportedPlanHardwareRequestsOnlyTheNamedPlan(t *testing.T) {
+func TestExportedPlanProvisionRequestsOnlyTheNamedPlan(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 
 	var exportArgs []string
@@ -1241,11 +1243,57 @@ func TestExportedPlanHardwareRequestsOnlyTheNamedPlan(t *testing.T) {
 		]`, nil
 	}
 
-	hardware, err := exportedPlanHardware(testEnv.Env, "/work/repo", "/work/tmt/venv/bin/tmt", "/plans/tests", "")
+	provision, err := exportedPlanProvision(testEnv.Env, "/work/repo", "/work/tmt/venv/bin/tmt", "/plans/tests", "")
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"plan", "export", "^/plans/tests$", "--how", "json"}, exportArgs)
-	assert.Equal(t, map[string]any{"memory": ">= 4 GB"}, hardware)
+	assert.Equal(t, map[string]any{"memory": ">= 4 GB"}, provision["hardware"])
+}
+
+func TestVirtualGuestUser(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		plan     string
+		override string
+		want     string
+	}{
+		{name: "missing user", plan: `[{"name":"/plans/smoke","provision":[{}]}]`, want: "azureuser"},
+		{name: "root default", plan: `[{"name":"/plans/smoke","provision":[{"user":"root"}]}]`, want: "azureuser"},
+		{name: "plan user", plan: `[{"name":"/plans/smoke","provision":[{"user":"tester"}]}]`, want: "tester"},
+		{
+			name: "explicit override", plan: `[{"name":"/plans/smoke","provision":[{"user":"tester"}]}]`,
+			override: "custom", want: "custom",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testEnv := testutils.NewTestEnv(t)
+			require.NoError(t, fileutils.WriteFile(
+				testEnv.TestFS, "/source/.fmf/version", []byte("1\n"), fileperms.PrivateFile,
+			))
+			testEnv.CmdFactory.RunAndGetOutputHandler = func(*exec.Cmd) (string, error) {
+				return test.plan, nil
+			}
+			mapping := projectconfig.ResolvedTest{
+				Name: "smoke", Definition: projectconfig.TestDefinition{
+					Type: "tmt", Tmt: map[string]any{"plan": "/plans/smoke"},
+				},
+			}
+
+			err := runOneTMTTest(testEnv.Env, mapping, tmtRunSettings{
+				WorkDir: "/project/work", TMTProgramPath: "/venv/bin/tmt",
+				Provision: ProvisionVirtual, SourceDir: "/source",
+				Connection: ConnectionOptions{User: test.override},
+			}, &azldev.TestRunResult{})
+
+			require.NoError(t, err)
+
+			command := testEnv.CommandsExecuted[len(testEnv.CommandsExecuted)-1]
+			userIndex := slices.Index(command, "--user")
+			require.GreaterOrEqual(t, userIndex, 0)
+			assert.Equal(t, test.want, command[userIndex+1])
+			assert.Contains(t, command, "--become")
+		})
+	}
 }
 
 func TestOverrideTMTPlanCopiesRatherThanMutatesSharedMap(t *testing.T) {

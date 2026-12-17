@@ -6,6 +6,7 @@ package component
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/tmt"
@@ -41,6 +42,8 @@ PROVISIONER MODES:
                        image. Most flexible; guest is isolated. Requires --image-path.
                        Requires an explicit plan (tmt.plan or --plan): hardware
                        constraints are resolved per-plan.
+                       Uses the plan's non-root SSH user, or azureuser if omitted
+                       or root. Override with --user; passwordless sudo is required.
   - local: Runs tests directly on this machine. Host must be Azure Linux 4.
            Useful for quick testing; modifies host state.
   - connect: Runs tests on an existing SSH guest; no VM lifecycle or image.
@@ -48,9 +51,12 @@ PROVISIONER MODES:
              Use a non-root account with passwordless sudo. Preparation and
              tests modify the guest. Candidate RPMs are optional.
              Caller TMT_SSH_* environment settings are inherited unchanged.
-             TMT copies the absolute work path to the same path on the guest
-             as the SSH user. That user must be able to create/write it;
-             normally use --work-dir /var/tmp/azldev-connect.
+
+WORK DIRECTORY (virtual and connect):
+  TMT copies its run directory to the same absolute path on the guest as the
+  SSH user, without sudo. A checkout under /home/<host-user> can fail to
+  transfer even after SSH login succeeds. Use a private directory such as
+  --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)".
 
 PLAN SELECTION:
   By default tmt discovers and runs every enabled plan it finds in the test
@@ -97,20 +103,30 @@ func NewComponentTestCmd() *cobra.Command {
   # Run tests with discovered RPMs
   azldev component test buildah \
     --image-path ./base/out/images/vm-base/azl4-vm-base.x86_64.qcow2 \
+    --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" \
     --rpm ./base/out/rpms/rpm-base/buildah-1.29.0-5.x86_64.rpm \
     --rpm ./base/out/rpms/rpm-base/buildah-tests-1.29.0-5.x86_64.rpm
 
   # Run on an existing disposable SSH guest
   azldev component test buildah --provision connect \
     --guest 127.0.0.1 --port 22429 --user tester --key ./test-key \
-    --source-dir ./test-tree --work-dir /var/tmp/azldev-connect -O json`,
+    --source-dir ./test-tree --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json`,
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if options.Provision != tmt.ProvisionConnect {
-				for _, flag := range []string{"guest", "port", "user", "key"} {
+				for _, flag := range []string{"guest", "port", "key"} {
 					if cmd.Flags().Changed(flag) {
 						return fmt.Errorf("'--%s' requires '--provision connect'", flag)
 					}
+				}
+
+				if cmd.Flags().Changed("user") && options.Provision != tmt.ProvisionVirtual {
+					return errors.New("'--user' requires '--provision virtual' or '--provision connect'")
+				}
+
+				if cmd.Flags().Changed("user") &&
+					(strings.TrimSpace(options.Connection.User) == "" || options.Connection.User == "root") {
+					return errors.New("'--user' must name a non-root account with '--provision virtual'")
 				}
 			} else if cmd.Flags().Changed("image-path") {
 				return errors.New("'--image-path' cannot be used with '--provision connect'")
@@ -144,14 +160,16 @@ func registerComponentTestFlags(cmd *cobra.Command, options *tmt.Options) {
 		"TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)")
 	cmd.Flags().StringVar(
 		&options.WorkDir, "work-dir", "", "Parent for the reusable TMT venv and fresh retained test artifacts "+
-			"(default: current directory)",
+			"(default: current directory). For virtual and connect, the SSH user must be able to create and "+
+			"write the same absolute path on the guest; use a private directory under /var/tmp",
 	)
 	_ = cmd.MarkFlagDirname("work-dir")
 	cmd.Flags().StringVar(&options.Provision, "provision", tmt.ProvisionVirtual,
 		"TMT provisioner: 'virtual' (default) uses QEMU; 'local' uses this Azure Linux 4 host; 'connect' uses SSH")
 	cmd.Flags().StringVar(&options.Connection.Guest, "guest", "", "SSH guest hostname or address (required for connect)")
 	cmd.Flags().IntVar(&options.Connection.Port, "port", tmt.DefaultSSHPort, "SSH port (connect only; 1..65535)")
-	cmd.Flags().StringVar(&options.Connection.User, "user", "", "SSH user with passwordless sudo (required for connect)")
+	cmd.Flags().StringVar(&options.Connection.User, "user", "",
+		"SSH user with passwordless sudo (required for connect; virtual defaults to the plan's non-root user or azureuser)")
 	cmd.Flags().StringVar(&options.Connection.Key, "key", "",
 		"SSH private key file, relative to the project (required for connect)")
 	_ = cmd.MarkFlagFilename("key")

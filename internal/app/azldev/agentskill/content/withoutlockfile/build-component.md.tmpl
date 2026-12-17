@@ -63,14 +63,19 @@ exact overlay effect (it fetches sources once, applies overlays to a copy, and d
 two trees). Builds can be slow — set generous timeouts.
 
 For components with TMT tests, `azldev component test <name> --image-path <qcow2>
---rpm <candidate.rpm> --plan /plans/smoke --work-dir <artifacts> -O json` retains
+--rpm <candidate.rpm> --plan /plans/smoke --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json` retains
 logs and available native JUnit reports. JSON rows give the test, TMT exit code,
 artifact directory, and relative JUnit paths. Keep the command's nonzero exit
 status; early failures may have logs but no JUnit. Artifacts persist until removed.
+Virtual tests preserve a plan's non-root SSH user, defaulting to `azureuser` when
+the plan omits it or selects root. Override with `--user <non-root-user>`; the
+account needs passwordless sudo after provisioning. Cloud-init can create it.
+Do not enable root SSH.
+For virtual and connect, TMT copies its run directory to the same absolute path
+on the guest as the SSH user, without sudo. Use a private directory under
+`/var/tmp` as above: the SSH user may not be able to create `/home/<host-user>`.
 For an existing disposable SSH guest, use `--provision connect --guest <host>
 --port 22 --user <user> --key <private-key>` instead of `--image-path`.
-Use `--work-dir /var/tmp/azldev-connect`: TMT transfers the absolute work path
-to the same path on the guest as the SSH user, who must be able to create/write it.
 Guest, user, and key are required; port defaults to 22. Relative key paths use
 the project directory. Use a non-root user with passwordless sudo; tests modify
 the guest. `--rpm` is optional only for connect. The plan's preparation and

@@ -155,7 +155,30 @@ members) count together after inheritance. Multiple external mappings are also
 rejected, even if they use the same repository. One mapping may still run many
 FMF plans and tests. Other test frameworks are unaffected.
 
+### SSH work directories for virtual and connect runs
+
+TMT copies its run directory to the **same absolute path** on the guest as
+the SSH user. That user must be able to create and write the path there.
+`--become` does not elevate this transfer. By default, azldev works under
+the current directory. From a checkout under `/home/<host-user>`, SSH login
+can succeed but the transfer can fail with `Failed to push workdir to the guest`.
+
+Use `--work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)"` to create a short,
+private directory on the host under a path normally writable on both systems.
+
 ### Developer runs without a mapping
+
+Virtual provisioning connects over SSH even though QEMU runs locally.
+Azldev preserves a plan's non-root `user`, but uses `azureuser` when the plan
+omits it or selects `root`. Override the account
+with `--user <non-root-user>`. The account must be available after provisioning
+and support passwordless sudo. Cloud-init can create it during boot. Tests and
+package installation still run with `--become`.
+
+Azldev disables password SSH authentication and sets `disable_root: true` in
+cloud-init. The Azure Linux 4.0 cloud image used in the virtual smoke test
+keeps root SSH disabled. Other images can behave differently because testcloud
+also edits `PermitRootLogin` in the guest's main SSH server configuration.
 
 A developer can clone a test repository manually and run a plan without adding
 any package test mapping. For example, from a configured distro project with a
@@ -166,7 +189,8 @@ git clone https://src.fedoraproject.org/tests/hostname.git ./manual-hostname-tes
 azldev component test hostname \
   --source-dir "$PWD/manual-hostname-tests" \
   --plan /plans/all \
-  --image /absolute/path/to/azurelinux.qcow2 \
+  --image-path /absolute/path/to/azurelinux.qcow2 \
+  --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" \
   --rpm /absolute/path/to/hostname.rpm
 ```
 
@@ -174,7 +198,7 @@ Use a plan that exists in the cloned FMF tree. `--source-dir` supplies the tree
 directly, so azldev does not clone a catalog source. `--plan` selects the plan
 even when the package has no mapping, and overrides the mapped plan when one
 exists. Keep the source tree separate from azldev's work directory. On an Azure
-Linux 4 host, `--provision local` can replace `--image`. Local and connect
+Linux 4 host, replace `--image-path <qcow2>` with `--provision local`. Local and connect
 provisioners allow omitting `--plan` to discover all enabled plans.
 
 ### Existing SSH guests: `--provision connect`
@@ -185,7 +209,8 @@ Supply `--guest`, `--user`, and `--key` explicitly; `--port` defaults to 22
 and accepts 1–65535. Use a non-root SSH account with passwordless sudo:
 azldev passes TMT's `--become` for preparation and execution. The key must be
 a regular file; relative key paths resolve against the project directory.
-`--image-path` is rejected, and connection flags are rejected by other provisioners.
+Connect rejects `--image-path`. Only connect accepts `--guest`, `--port`, and
+`--key`; virtual also accepts `--user`.
 
 ```bash
 export TMT_SSH_STRICT_HOST_KEY_CHECKING=yes
@@ -194,15 +219,8 @@ export TMT_SSH_BATCH_MODE=yes
 export TMT_SSH_CONNECT_TIMEOUT=30
 azldev component test example --provision connect \
   --guest 127.0.0.1 --port 22429 --user tester --key ./test-key \
-  --source-dir ./test-tree --work-dir /var/tmp/azldev-connect -O json
+  --source-dir ./test-tree --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json
 ```
-
-TMT's native rsync transfer copies the absolute work path to the same path on
-the guest as the unprivileged SSH user. That user must be able to create and
-write the directory there; normally choose a path under `/var/tmp`, as above.
-A host work directory under `/home/<host-user>` can fail with permission denied
-if the SSH user cannot create that path on the guest. `--become` does not elevate
-this transfer.
 
 Populate the known-hosts file with a verified host key before running; for a
 non-default port its entry uses `[127.0.0.1]:22429`. azldev inherits the caller's
@@ -249,7 +267,7 @@ Use JSON output to locate retained reports and logs:
 ```bash
 azldev component test example --provision virtual \
   --image-path ./image.qcow2 --rpm ./example.rpm --plan /plans/smoke \
-  --work-dir ./test-artifacts -O json >artifacts.json
+  --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json >artifacts.json
 status=$?
 ```
 
@@ -261,7 +279,7 @@ JSON and CSV keep diagnostics on stderr. Example (paths are illustrative):
   {
     "test": "smoke",
     "exitCode": 0,
-    "artifactDir": "/work/test-artifacts/azldev-test-123",
+    "artifactDir": "/var/tmp/azl.a1b2c3d4/azldev-test-123",
     "junit": ["001-smoke/native/plans/smoke/report/azldev-junit/junit.xml"]
   }
 ]

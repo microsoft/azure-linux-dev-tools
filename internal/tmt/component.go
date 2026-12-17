@@ -115,6 +115,7 @@ const (
 	tmtCandidateRPMPrepareStepName = "azldev-candidate-rpms"
 	tmtRequirementsFileName        = "requirements.txt"
 	tmtPipRetryInitialDelay        = 10 * time.Second
+	tmtDefaultGuestUser            = "azureuser"
 )
 
 //go:embed requirements.txt
@@ -126,6 +127,16 @@ import tmt.steps.provision.testcloud as testcloud
 from tmt.utils import ProvisionError
 
 testcloud.TESTCLOUD_WORKAROUNDS.extend(%s)
+
+# azldev uses non-root SSH keys, not testcloud's generated guest password.
+for option, value in (("ssh_pwauth", "false"), ("disable_root", "true")):
+	testcloud.USER_DATA, count = re.subn(
+		rf"(?m)^{option}: (?:true|false)$",
+		f"{option}: {value}",
+		testcloud.USER_DATA,
+	)
+	if count != 1:
+		raise ProvisionError(f"Cannot enforce key-only non-root SSH in testcloud user data: {option}.")
 
 # This per-guest hook runs after the instance is configured but before its
 # cloud-init seed is written. Do not put session-only rules in the global
@@ -307,16 +318,7 @@ func resolveConnection(env *azldev.Env, options *Options) (ConnectionOptions, er
 
 func validateConnectionOptions(options *Options) error {
 	if options.Provision != ProvisionConnect {
-		if options.Connection.Guest != "" || options.Connection.User != "" || options.Connection.Key != "" ||
-			(options.Connection.Port != 0 && options.Connection.Port != DefaultSSHPort) {
-			return errors.New("'--guest', '--port', '--user', and '--key' require '--provision connect'")
-		}
-
-		if len(options.RPMPaths) == 0 {
-			return errors.New("'--rpm' is required with '--provision virtual' or '--provision local'")
-		}
-
-		return nil
+		return validateNonConnectOptions(options)
 	}
 
 	for _, field := range []struct{ name, value string }{
@@ -329,6 +331,28 @@ func validateConnectionOptions(options *Options) error {
 
 	if options.Connection.Port < 1 || options.Connection.Port > 65535 {
 		return errors.New("'--port' must be between 1 and 65535")
+	}
+
+	return nil
+}
+
+func validateNonConnectOptions(options *Options) error {
+	if options.Connection.Guest != "" || options.Connection.Key != "" ||
+		(options.Connection.Port != 0 && options.Connection.Port != DefaultSSHPort) {
+		return errors.New("'--guest', '--port', and '--key' require '--provision connect'")
+	}
+
+	if options.Connection.User != "" && options.Provision != ProvisionVirtual {
+		return errors.New("'--user' requires '--provision virtual' or '--provision connect'")
+	}
+
+	if options.Connection.User != "" &&
+		(strings.TrimSpace(options.Connection.User) == "" || options.Connection.User == "root") {
+		return errors.New("'--user' must name a non-root account with '--provision virtual'")
+	}
+
+	if len(options.RPMPaths) == 0 {
+		return errors.New("'--rpm' is required with '--provision virtual' or '--provision local'")
 	}
 
 	return nil
@@ -921,11 +945,9 @@ func runOneTMTTest(
 					"hardware constraints are resolved per-plan", test.Name)
 		}
 
-		hardwareArgs, err = resolvedPlanHardwareArgs(
-			env, runDir, settings.TMTProgramPath, config.Plan, settings.SetupLog,
-		)
+		hardwareArgs, err = resolveVirtualProvision(env, runDir, config.Plan, &settings)
 		if err != nil {
-			return fmt.Errorf("resolve hardware for TMT plan %#q:\n%w", config.Plan, err)
+			return err
 		}
 	}
 
@@ -936,6 +958,33 @@ func runOneTMTTest(
 	)
 
 	return err
+}
+
+func resolveVirtualProvision(
+	env *azldev.Env, runDir, planName string, settings *tmtRunSettings,
+) ([]string, error) {
+	provision, err := exportedPlanProvision(env, runDir, settings.TMTProgramPath, planName, settings.SetupLog)
+	if err != nil {
+		return nil, fmt.Errorf("resolve provisioning for TMT plan %#q:\n%w", planName, err)
+	}
+
+	hardware, _ := provision["hardware"].(map[string]any)
+
+	args, err := mergePlanHardwareArgs(hardware)
+	if err != nil {
+		return nil, fmt.Errorf("resolve hardware for TMT plan %#q:\n%w", planName, err)
+	}
+
+	if settings.Connection.User == "" {
+		user, _ := provision["user"].(string)
+
+		settings.Connection.User = user
+		if user == "" || user == "root" {
+			settings.Connection.User = tmtDefaultGuestUser
+		}
+	}
+
+	return args, nil
 }
 
 // resolveSourceRunDir validates that the given directory carries an fmf root,
@@ -1048,7 +1097,7 @@ func componentTMTArgs(
 	// Only the virtual provisioner boots an image, so the disk and hardware
 	// constraints are meaningless for a local run.
 	if settings.Provision == ProvisionVirtual {
-		args = append(args, "--image", settings.ImagePath)
+		args = append(args, "--image", settings.ImagePath, "--user", settings.Connection.User)
 
 		// Emit hardware constraints from the plan, plus boot.method for UEFI.
 		for _, hardwareArg := range hardwareArgs {
@@ -1072,28 +1121,6 @@ func componentTMTArgs(
 	return args
 }
 
-// resolvedPlanHardwareArgs exports the plan's declared hardware constraints and
-// appends boot.method=uefi. TMT treats command-line --hardware options as a
-// replacement for a plan's hardware block, not an addition, so re-emitting the
-// resolved constraints retains requirements such as memory, CPU topology, and
-// disk size while adding UEFI firmware.
-func resolvedPlanHardwareArgs(
-	env *azldev.Env, repoDir string, tmtProgramPath string, plan string, setupLog string,
-) ([]string, error) {
-	// The plan export command produces no output in dry-run mode. In that case,
-	// emit only boot.method so the printed invocation represents what would run.
-	if env.DryRun() {
-		return []string{"boot.method = uefi"}, nil
-	}
-
-	hardware, err := exportedPlanHardware(env, repoDir, tmtProgramPath, plan, setupLog)
-	if err != nil {
-		return nil, err
-	}
-
-	return mergePlanHardwareArgs(hardware)
-}
-
 // exactPlanNamePattern returns a regular expression matching only the plan
 // named plan. TMT treats plan names passed to 'run plan --name' and to
 // 'plan export' as regular expressions searched anywhere in each plan's name,
@@ -1102,9 +1129,13 @@ func exactPlanNamePattern(plan string) string {
 	return "^" + regexp.QuoteMeta(plan) + "$"
 }
 
-func exportedPlanHardware(
+func exportedPlanProvision(
 	env *azldev.Env, repoDir string, tmtProgramPath string, plan string, setupLog string,
 ) (map[string]any, error) {
+	if env.DryRun() {
+		return map[string]any{}, nil
+	}
+
 	output, err := runHostCommandOutput(
 		env, setupLog, repoDir, tmtProgramPath, "plan", "export", exactPlanNamePattern(plan), "--how", "json",
 	)
@@ -1136,9 +1167,7 @@ func exportedPlanHardware(
 	}
 
 	if len(selected.Provision) > 0 {
-		if value, ok := selected.Provision[0]["hardware"].(map[string]any); ok {
-			return value, nil
-		}
+		return selected.Provision[0], nil
 	}
 
 	return map[string]any{}, nil
