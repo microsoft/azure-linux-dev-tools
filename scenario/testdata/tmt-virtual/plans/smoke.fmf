@@ -4,7 +4,6 @@ discover:
 provision:
   how: virtual
   connection: session
-  user: azureuser
   become: true
 execute:
   how: tmt

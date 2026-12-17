@@ -31,6 +31,8 @@ PROVISIONER MODES:
                        image. Most flexible; guest is isolated. Requires --image-path.
                        Requires an explicit plan (tmt.plan or --plan): hardware
                        constraints are resolved per-plan.
+                       Uses the plan's non-root SSH user, or azureuser if omitted
+                       or root. Override with --user; passwordless sudo is required.
   - local: Runs tests directly on this machine. Host must be Azure Linux 4.
            Useful for quick testing; modifies host state.
   - connect: Runs tests on an existing SSH guest; no VM lifecycle or image.
@@ -38,9 +40,12 @@ PROVISIONER MODES:
              Use a non-root account with passwordless sudo. Preparation and
              tests modify the guest. Candidate RPMs are optional.
              Caller TMT_SSH_* environment settings are inherited unchanged.
-             TMT copies the absolute work path to the same path on the guest
-             as the SSH user. That user must be able to create/write it;
-             normally use --work-dir /var/tmp/azldev-connect.
+
+WORK DIRECTORY (virtual and connect):
+  TMT copies its run directory to the same absolute path on the guest as the
+  SSH user, without sudo. A checkout under /home/<host-user> can fail to
+  transfer even after SSH login succeeds. Use a private directory such as
+  --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)".
 
 PLAN SELECTION:
   By default tmt discovers and runs every enabled plan it finds in the test
@@ -86,13 +91,14 @@ azldev component test COMPONENT [flags]
   # Run tests with discovered RPMs
   azldev component test buildah \
     --image-path ./base/out/images/vm-base/azl4-vm-base.x86_64.qcow2 \
+    --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" \
     --rpm ./base/out/rpms/rpm-base/buildah-1.29.0-5.x86_64.rpm \
     --rpm ./base/out/rpms/rpm-base/buildah-tests-1.29.0-5.x86_64.rpm
 
   # Run on an existing disposable SSH guest
   azldev component test buildah --provision connect \
     --guest 127.0.0.1 --port 22429 --user tester --key ./test-key \
-    --source-dir ./test-tree --work-dir /var/tmp/azldev-connect -O json
+    --source-dir ./test-tree --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json
 ```
 
 ### Options
@@ -109,8 +115,8 @@ azldev component test COMPONENT [flags]
       --source-dir string    Run tmt straight from this local fmf tree instead of cloning the catalog 'source'. Accepts the output of either 'azldev component render' (with 'render.skip-file-filter = true') or 'azldev component prepare-sources'. Local inner-loop convenience; not used by cloud (TEE) runs.
   -t, --test strings         Mapped TMT test name to run (may be repeated; defaults to all)
       --test-source string   TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)
-      --user string          SSH user with passwordless sudo (required for connect)
-      --work-dir string      Parent for the reusable TMT venv and fresh retained test artifacts (default: current directory)
+      --user string          SSH user with passwordless sudo (required for connect; virtual defaults to the plan's non-root user or azureuser)
+      --work-dir string      Parent for the reusable TMT venv and fresh retained test artifacts (default: current directory). For virtual and connect, the SSH user must be able to create and write the same absolute path on the guest; use a private directory under /var/tmp
 ```
 
 ### Options inherited from parent commands

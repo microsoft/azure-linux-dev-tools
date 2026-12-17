@@ -75,8 +75,8 @@ The GitHub Actions workflow runs four E2E shards in parallel:
 - `mage e2e -target=image` runs Azure Linux image construction.
 - `mage e2e -target=full-render` runs the full Azure Linux render idempotency
   check, which dominates the suite runtime.
-- `mage e2e -target=tmt` runs local TMT reporting and SSH connect tests; virtual provisioning stays
-  quarantined unless explicitly enabled.
+- `mage e2e -target=tmt` runs local TMT reporting, SSH connect, and virtual QEMU
+  provisioning tests.
 
 ### Azure Linux image build
 
@@ -112,16 +112,17 @@ the absolute `/var/tmp/azldev-connect` work root. Containers, network, and keys
 are removed on completion; credential-free diagnostics remain under
 `out/tmt-connect-e2e/`. Requires Docker and network access to package repositories.
 
-Virtual provisioning is quarantined pending the testcloud readiness fix. Set
-`TESTING_ENABLE_TMT_VIRTUAL_E2E=1` with the same command to reproduce it. Once
-enabled, it skips if `/dev/kvm` is missing and checks access before building an
-image; access errors fail the test. Image construction uses a **privileged**
-container. Virtual diagnostics remain under `out/tmt-virtual-e2e/`.
+Virtual provisioning runs by default. It skips locally if `/dev/kvm` is missing
+and checks access before building an image; access errors fail the test. The TMT
+CI shard requires readable/writable `/dev/kvm`, so missing KVM fails CI instead
+of silently skipping virtual coverage. Image construction uses a **privileged**
+container. Virtual diagnostics remain under `out/tmt-virtual-e2e/`. The smoke
+test connects as `azureuser`, escalates through sudo, and verifies that root SSH
+is disabled and guest firewall readiness survives a reboot.
 
-Remove the temporary environment guard when the virtual test is fixed. These
-tests share the production pins in
+These tests share the production pins in
 `internal/tmt/requirements.txt`, which Dependabot tracks. Broad `mage e2e` also runs
-the privileged image-builder test independently of the virtual quarantine.
+the privileged image-builder test independently of the virtual TMT test.
 
 The [TMT installer](../../user/explanation/tmt-tests.md#installing-tmt) uses
 the pip configuration where azldev runs. For containerized tests, configure

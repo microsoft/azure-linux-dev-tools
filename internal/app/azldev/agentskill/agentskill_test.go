@@ -225,7 +225,7 @@ func TestBuildComponentSkillDocumentsTMTArtifactsInBothModes(t *testing.T) {
 	}
 }
 
-func TestBuildComponentSkillDocumentsTMTConnect(t *testing.T) {
+func TestBuildComponentSkillDocumentsTMTProvisioning(t *testing.T) {
 	for _, withoutLockfile := range []bool{false, true} {
 		t.Run(fmt.Sprintf("withoutLockfile=%t", withoutLockfile), func(t *testing.T) {
 			doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-build-component", testParams())
@@ -235,11 +235,16 @@ func TestBuildComponentSkillDocumentsTMTConnect(t *testing.T) {
 			doc = strings.Join(strings.Fields(doc), " ")
 			for _, guidance := range []string{
 				"azldev component test <name>",
-				"--rpm <candidate.rpm> --plan /plans/smoke --work-dir <artifacts> -O json",
+				`--rpm <candidate.rpm> --plan /plans/smoke --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json`,
 				"JSON rows give the test, TMT exit code, artifact directory, and relative JUnit paths.",
 				"Keep the command's nonzero exit status; early failures may have logs but no JUnit.",
+				"Virtual tests preserve a plan's non-root SSH user, defaulting to `azureuser` when " +
+					"the plan omits it or selects root.",
+				"Override with `--user <non-root-user>`; the account needs passwordless sudo after provisioning.",
+				"Do not enable root SSH.",
+				"For virtual and connect, TMT copies its run directory to the same absolute path " +
+					"on the guest as the SSH user, without sudo.",
 				"--provision connect --guest <host> --port 22 --user <user> --key <private-key>",
-				"Use `--work-dir /var/tmp/azldev-connect`",
 				"Guest, user, and key are required; port defaults to 22.",
 				"Relative key paths use the project directory.",
 				"Use a non-root user with passwordless sudo; tests modify the guest.",

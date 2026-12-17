@@ -60,9 +60,9 @@ while IFS= read -r requirement; do
     grep -Fxi "${requirement}" "${artifact_dir}/python-freeze"
 done <"/workdir/tmt-requirements.txt"
 
-results_file="$(find "${tmt_work_dir}" -type f -name results.yaml -print -quit)"
+results_file="$(find "${tmt_work_dir}" -type f -path '*/native/plans/smoke/execute/results.yaml' -print -quit)"
 [[ -n "${results_file}" ]] || {
-    echo "TMT produced no results.yaml" >&2
+    echo "TMT produced no smoke plan execution results.yaml" >&2
     exit 30
 }
 grep -q '/tests/smoke' "${results_file}"
