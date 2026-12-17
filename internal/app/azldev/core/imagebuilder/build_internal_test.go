@@ -5,7 +5,10 @@ package imagebuilder
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -13,6 +16,8 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/kiwi"
+	"github.com/spf13/afero"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,7 +60,7 @@ func TestCreateKiwiRunnerDistroConfigOverride(t *testing.T) {
 			t.Parallel()
 
 			testEnv := testutils.NewTestEnv(t)
-			require.NoError(t, fileutils.MkdirAll(testEnv.TestFS, "/work"))
+			require.NoError(t, fileutils.MkdirAll(testEnv.TestFS, "/work/output"))
 
 			distroName := testEnv.Config.Project.DefaultDistro.Name
 			distro := testEnv.Config.Distros[distroName]
@@ -112,6 +117,96 @@ func TestCreateKiwiRunnerDistroConfigOverride(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestLinkImageArtifacts(t *testing.T) {
+	t.Parallel()
+
+	testEnv := testutils.NewTestEnv(t)
+	workDir := "/work/kiwi"
+	artifactPath := workDir + "/image.raw"
+	outputDir := "/output/images/test"
+
+	require.NoError(t, fileutils.MkdirAll(testEnv.TestFS, workDir))
+	require.NoError(t, fileutils.WriteFile(
+		testEnv.TestFS,
+		artifactPath,
+		[]byte("image"),
+		fileperms.PrivateFile,
+	))
+
+	result, err := json.Marshal(map[string]kiwi.ResultEntry{
+		"disk": {Filename: artifactPath},
+	})
+	require.NoError(t, err)
+	require.NoError(t, fileutils.WriteFile(
+		testEnv.TestFS,
+		workDir+"/"+kiwi.ResultFilename,
+		result,
+		fileperms.PrivateFile,
+	))
+
+	linkedPaths, err := linkImageArtifacts(testEnv.Env, workDir, outputDir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{outputDir + "/image.raw"}, linkedPaths)
+}
+
+func TestLinkImageArtifactsRejectsPathsOutsideWorkDir(t *testing.T) {
+	t.Parallel()
+
+	testEnv := testutils.NewTestEnv(t)
+	workDir := "/work/kiwi"
+	require.NoError(t, fileutils.MkdirAll(testEnv.TestFS, workDir))
+
+	result, err := json.Marshal(map[string]kiwi.ResultEntry{
+		"disk": {Filename: "/outside/image.raw"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, fileutils.WriteFile(
+		testEnv.TestFS,
+		workDir+"/"+kiwi.ResultFilename,
+		result,
+		fileperms.PrivateFile,
+	))
+
+	_, err = linkImageArtifacts(testEnv.Env, workDir, "/output/images/test")
+	require.ErrorContains(t, err, "KIWI result contains artifact outside work directory")
+}
+
+func TestValidateArtifactPathRejectsSymlinkedParent(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	workDir := filepath.Join(tempDir, "work")
+	outsideDir := filepath.Join(tempDir, "outside")
+
+	require.NoError(t, os.MkdirAll(workDir, fileperms.PrivateDir))
+	require.NoError(t, os.MkdirAll(outsideDir, fileperms.PrivateDir))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(outsideDir, "image.raw"),
+		[]byte("image"),
+		fileperms.PrivateFile,
+	))
+	require.NoError(t, os.Symlink(outsideDir, filepath.Join(workDir, "nested")))
+
+	err := validateArtifactPath(
+		afero.NewOsFs(),
+		workDir,
+		filepath.Join(workDir, "nested", "image.raw"),
+	)
+	require.ErrorContains(t, err, "KIWI artifact path contains symbolic link")
+}
+
+func TestValidateArtifactPathRejectsNonCanonicalPath(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	workDir := filepath.Join(tempDir, "work")
+	require.NoError(t, os.MkdirAll(workDir, fileperms.PrivateDir))
+
+	nonCanonicalPath := filepath.Join(workDir, "nested") + "/../image.raw"
+	err := validateArtifactPath(afero.NewOsFs(), workDir, nonCanonicalPath)
+	require.ErrorContains(t, err, "KIWI result contains non-canonical artifact path")
 }
 
 func TestValidateBuildArchitecture(t *testing.T) {

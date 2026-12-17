@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,6 +21,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/kiwi"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/qemu"
 	"github.com/samber/lo"
+	"github.com/spf13/afero"
 )
 
 // Options for building images.
@@ -316,6 +318,12 @@ func linkImageArtifacts(env *azldev.Env, workDir, outputDir string) ([]string, e
 		return []string{}, nil
 	}
 
+	for _, sourcePath := range artifactSourcePaths {
+		if err := validateArtifactPath(env.FS(), workDir, sourcePath); err != nil {
+			return nil, err
+		}
+	}
+
 	linkedPaths := make([]string, 0, len(artifactSourcePaths))
 
 	// Ensure output directory exists.
@@ -356,6 +364,54 @@ func linkImageArtifacts(env *azldev.Env, workDir, outputDir string) ([]string, e
 	}
 
 	return linkedPaths, nil
+}
+
+func validateArtifactPath(filesystem afero.Fs, workDir, artifactPath string) error {
+	if artifactPath != filepath.Clean(artifactPath) {
+		return fmt.Errorf("KIWI result contains non-canonical artifact path %#q", artifactPath)
+	}
+
+	relativePath, err := filepath.Rel(workDir, artifactPath)
+	if err != nil || !filepath.IsLocal(relativePath) || relativePath == "." {
+		return fmt.Errorf("KIWI result contains artifact outside work directory %#q", artifactPath)
+	}
+
+	lstater, ok := filesystem.(afero.Lstater)
+	if !ok {
+		return errors.New("filesystem does not support symlink-safe artifact validation")
+	}
+
+	currentPath := workDir
+
+	paths := append([]string{currentPath}, nil...)
+	for _, pathPart := range strings.Split(relativePath, string(filepath.Separator)) {
+		currentPath = filepath.Join(currentPath, pathPart)
+		paths = append(paths, currentPath)
+	}
+
+	for _, path := range paths {
+		info, lstatCalled, err := lstater.LstatIfPossible(path)
+		if err != nil {
+			return fmt.Errorf("failed to inspect KIWI artifact path %#q:\n%w", path, err)
+		}
+
+		if !lstatCalled {
+			if _, supportsSymlinks := filesystem.(afero.Linker); supportsSymlinks {
+				return fmt.Errorf("failed to safely inspect KIWI artifact path %#q", path)
+			}
+
+			info, err = filesystem.Stat(path)
+			if err != nil {
+				return fmt.Errorf("failed to inspect KIWI artifact path %#q:\n%w", path, err)
+			}
+		}
+
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("KIWI artifact path contains symbolic link %#q", path)
+		}
+	}
+
+	return nil
 }
 
 // ResolveImageByName includes a list of available images in the error message when the image is not found.
