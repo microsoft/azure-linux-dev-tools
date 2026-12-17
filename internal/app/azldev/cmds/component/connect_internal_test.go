@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -149,6 +150,7 @@ func TestConnectCommandAndReports(t *testing.T) {
 				env.Env.SetReportFile(&output)
 
 				called := false
+				remoteRunRoot := ""
 				env.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
 					if filepath.Base(cmd.Args[0]) != tmtProgram {
 						return nil
@@ -156,6 +158,7 @@ func TestConnectCommandAndReports(t *testing.T) {
 
 					called = true
 					native := cmd.Args[slices.Index(cmd.Args, "--id")+1]
+					remoteRunRoot = filepath.Dir(native)
 
 					port := "22"
 					if withRPM {
@@ -179,10 +182,25 @@ func TestConnectCommandAndReports(t *testing.T) {
 
 					// os/exec resolves duplicate variables before launching the child.
 					effectiveEnv := cmd.Environ()
+					pluginVar := ""
+
+					for _, variable := range effectiveEnv {
+						if strings.HasPrefix(variable, "TMT_PLUGINS=") {
+							pluginVar = strings.TrimPrefix(variable, "TMT_PLUGINS=")
+						}
+					}
+
+					generatedPluginDir := strings.SplitN(pluginVar, string(filepath.ListSeparator), 2)[0]
+					assert.True(t, strings.HasPrefix(generatedPluginDir, "/work/azldev-test-"),
+						"generated plugins should live with retained artifacts")
+					assert.Equal(t, "tmt-plugins", filepath.Base(generatedPluginDir))
+					assert.NotEqual(t, filepath.Join(remoteRunRoot, "tmt-plugins"), generatedPluginDir,
+						"generated plugins should not be placed in the temporary run directory")
+
 					for _, variable := range []string{
 						"TMT_SSH_STRICT_HOST_KEY_CHECKING=yes", "TMT_SSH_USER_KNOWN_HOSTS_FILE=/trusted/known_hosts",
 						"TMT_SSH_BATCH_MODE=yes", "TMT_SSH_CONNECT_TIMEOUT=30",
-						"TMT_PLUGINS=" + filepath.Join(filepath.Dir(native), "tmt-plugins") + ":/caller/plugins",
+						"TMT_PLUGINS=" + generatedPluginDir + ":/caller/plugins",
 					} {
 						assert.True(t, slices.Contains(effectiveEnv, variable), "missing %s", variable)
 					}
@@ -221,9 +239,14 @@ func TestConnectCommandAndReports(t *testing.T) {
 				var results []azldev.TestRunResult
 				require.NoError(t, json.Unmarshal([]byte(output.String()), &results))
 				require.Len(t, results, 1)
-				require.Len(t, results[0].JUnit, 1)
+				require.Equal(t, []string{
+					"001-hostname/native/report/azldev-junit/junit.xml",
+				}, results[0].JUnit)
 				_, err = env.TestFS.Stat(filepath.Join(results[0].ArtifactDir, results[0].JUnit[0]))
 				require.NoError(t, err)
+				require.NotEmpty(t, remoteRunRoot)
+				_, err = env.TestFS.Stat(remoteRunRoot)
+				require.ErrorIs(t, err, os.ErrNotExist)
 			})
 		}
 	}

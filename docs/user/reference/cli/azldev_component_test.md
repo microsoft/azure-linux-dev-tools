@@ -42,10 +42,8 @@ PROVISIONER MODES:
              Caller TMT_SSH_* environment settings are inherited unchanged.
 
 WORK DIRECTORY (virtual and connect):
-  TMT copies its run directory to the same absolute path on the guest as the
-  SSH user, without sudo. A checkout under /home/<host-user> can fail to
-  transfer even after SSH login succeeds. Use a private directory such as
-  --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)".
+  --work-dir is host-only. TMT mirrors a short, private run path under
+  /var/tmp on the guest, so the SSH user need not recreate the host checkout.
 
 PLAN SELECTION:
   By default tmt discovers and runs every enabled plan it finds in the test
@@ -68,12 +66,18 @@ AZURE LINUX 4 PREREQUISITES:
   supplied candidate RPMs and execute the plan, so it modifies the host.
 
 azldev creates or reuses an isolated Python environment under --work-dir and
-installs TMT with virtual-provisioner support there. python3 must be available
-on the host; git is required for azldev's own catalog clone unless
+installs TMT with virtual-provisioner support there. If --work-dir is omitted,
+the project work directory's 'tmt' subdirectory is used, or the current
+directory when the project has no work directory configured. python3 must be
+available on the host; git is required for azldev's own catalog clone unless
 '--source-dir' is used, though the selected plan's 'discover' step may still
 invoke git itself regardless of '--source-dir'.
 
-Reports and logs stay under --work-dir. Use -O json for artifact paths and TMT exit codes, including on failure.
+Reports and logs stay under --work-dir. Virtual and connect TMT runs use a
+separate, short, private host scratch directory under /var/tmp and copy native
+artifacts into the retained results. The host scratch is removed after each
+run; --keep-run-dir preserves only that scratch for debugging. Use -O json for
+artifact paths and TMT exit codes, including on failure.
 
 ```
 azldev component test COMPONENT [flags]
@@ -91,32 +95,32 @@ azldev component test COMPONENT [flags]
   # Run tests with discovered RPMs
   azldev component test buildah \
     --image-path ./base/out/images/vm-base/azl4-vm-base.x86_64.qcow2 \
-    --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" \
     --rpm ./base/out/rpms/rpm-base/buildah-1.29.0-5.x86_64.rpm \
     --rpm ./base/out/rpms/rpm-base/buildah-tests-1.29.0-5.x86_64.rpm
 
   # Run on an existing disposable SSH guest
   azldev component test buildah --provision connect \
     --guest 127.0.0.1 --port 22429 --user tester --key ./test-key \
-    --source-dir ./test-tree --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json
+    --source-dir ./test-tree -O json
 ```
 
 ### Options
 
 ```
-      --guest string         SSH guest hostname or address (required for connect)
-  -h, --help[=true|false]    help for test
-  -i, --image-path string    Path to the qcow2 image under test
-      --key string           SSH private key file, relative to the project (required for connect)
-      --plan string          Absolute fmf plan name to run, overriding the catalog entry's 'tmt.plan'. Defaults to running every enabled plan tmt discovers in the test source. Required with '--provision virtual', since hardware export is resolved per-plan.
-      --port int             SSH port (connect only; 1..65535) (default 22)
-      --provision string     TMT provisioner: 'virtual' (default) uses QEMU; 'local' uses this Azure Linux 4 host; 'connect' uses SSH (default "virtual")
-  -r, --rpm strings          Local RPM to install before testing (required for virtual/local; may be repeated). Typically include the main package and -tests package.
-      --source-dir string    Run tmt straight from this local fmf tree instead of cloning the catalog 'source'. Accepts the output of either 'azldev component render' (with 'render.skip-file-filter = true') or 'azldev component prepare-sources'. Local inner-loop convenience; not used by cloud (TEE) runs.
-  -t, --test strings         Mapped TMT test name to run (may be repeated; defaults to all)
-      --test-source string   TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)
-      --user string          SSH user with passwordless sudo (required for connect; virtual defaults to the plan's non-root user or azureuser)
-      --work-dir string      Parent for the reusable TMT venv and fresh retained test artifacts (default: current directory). For virtual and connect, the SSH user must be able to create and write the same absolute path on the guest; use a private directory under /var/tmp
+      --guest string                SSH guest hostname or address (required for connect)
+  -h, --help[=true|false]           help for test
+  -i, --image-path string           Path to the qcow2 image under test
+      --keep-run-dir[=true|false]   Keep the private host scratch directory for virtual/connect debugging after copying artifacts
+      --key string                  SSH private key file, relative to the project (required for connect)
+      --plan string                 Absolute fmf plan name to run, overriding the catalog entry's 'tmt.plan'. Defaults to running every enabled plan tmt discovers in the test source. Required with '--provision virtual', since hardware export is resolved per-plan.
+      --port int                    SSH port (connect only; 1..65535) (default 22)
+      --provision string            TMT provisioner: 'virtual' (default) uses QEMU; 'local' uses this Azure Linux 4 host; 'connect' uses SSH (default "virtual")
+  -r, --rpm strings                 Local RPM to install before testing (required for virtual/local; may be repeated). Typically include the main package and -tests package.
+      --source-dir string           Run tmt straight from this local fmf tree instead of cloning the catalog 'source'. Accepts the output of either 'azldev component render' (with 'render.skip-file-filter = true') or 'azldev component prepare-sources'. Local inner-loop convenience; not used by cloud (TEE) runs.
+  -t, --test strings                Mapped TMT test name to run (may be repeated; defaults to all)
+      --test-source string          TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)
+      --user string                 SSH user with passwordless sudo (required for connect; virtual defaults to the plan's non-root user or azureuser)
+      --work-dir string             Parent for the reusable TMT venv and fresh retained test artifacts (default: '<project-work-dir>/tmt', or the current directory when no project work dir is configured)
 ```
 
 ### Options inherited from parent commands

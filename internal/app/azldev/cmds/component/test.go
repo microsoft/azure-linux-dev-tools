@@ -53,10 +53,8 @@ PROVISIONER MODES:
              Caller TMT_SSH_* environment settings are inherited unchanged.
 
 WORK DIRECTORY (virtual and connect):
-  TMT copies its run directory to the same absolute path on the guest as the
-  SSH user, without sudo. A checkout under /home/<host-user> can fail to
-  transfer even after SSH login succeeds. Use a private directory such as
-  --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)".
+  --work-dir is host-only. TMT mirrors a short, private run path under
+  /var/tmp on the guest, so the SSH user need not recreate the host checkout.
 
 PLAN SELECTION:
   By default tmt discovers and runs every enabled plan it finds in the test
@@ -79,12 +77,18 @@ AZURE LINUX 4 PREREQUISITES:
   supplied candidate RPMs and execute the plan, so it modifies the host.
 
 azldev creates or reuses an isolated Python environment under --work-dir and
-installs TMT with virtual-provisioner support there. python3 must be available
-on the host; git is required for azldev's own catalog clone unless
+installs TMT with virtual-provisioner support there. If --work-dir is omitted,
+the project work directory's 'tmt' subdirectory is used, or the current
+directory when the project has no work directory configured. python3 must be
+available on the host; git is required for azldev's own catalog clone unless
 '--source-dir' is used, though the selected plan's 'discover' step may still
 invoke git itself regardless of '--source-dir'.
 
-Reports and logs stay under --work-dir. Use -O json for artifact paths and TMT exit codes, including on failure.`
+Reports and logs stay under --work-dir. Virtual and connect TMT runs use a
+separate, short, private host scratch directory under /var/tmp and copy native
+artifacts into the retained results. The host scratch is removed after each
+run; --keep-run-dir preserves only that scratch for debugging. Use -O json for
+artifact paths and TMT exit codes, including on failure.`
 
 // NewComponentTestCmd constructs the 'component test' command.
 func NewComponentTestCmd() *cobra.Command {
@@ -103,14 +107,13 @@ func NewComponentTestCmd() *cobra.Command {
   # Run tests with discovered RPMs
   azldev component test buildah \
     --image-path ./base/out/images/vm-base/azl4-vm-base.x86_64.qcow2 \
-    --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" \
     --rpm ./base/out/rpms/rpm-base/buildah-1.29.0-5.x86_64.rpm \
     --rpm ./base/out/rpms/rpm-base/buildah-tests-1.29.0-5.x86_64.rpm
 
   # Run on an existing disposable SSH guest
   azldev component test buildah --provision connect \
     --guest 127.0.0.1 --port 22429 --user tester --key ./test-key \
-    --source-dir ./test-tree --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json`,
+    --source-dir ./test-tree -O json`,
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if options.Provision != tmt.ProvisionConnect {
@@ -160,10 +163,11 @@ func registerComponentTestFlags(cmd *cobra.Command, options *tmt.Options) {
 		"TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)")
 	cmd.Flags().StringVar(
 		&options.WorkDir, "work-dir", "", "Parent for the reusable TMT venv and fresh retained test artifacts "+
-			"(default: current directory). For virtual and connect, the SSH user must be able to create and "+
-			"write the same absolute path on the guest; use a private directory under /var/tmp",
+			"(default: '<project-work-dir>/tmt', or the current directory when no project work dir is configured)",
 	)
 	_ = cmd.MarkFlagDirname("work-dir")
+	cmd.Flags().BoolVar(&options.KeepRunDir, "keep-run-dir", false,
+		"Keep the private host scratch directory for virtual/connect debugging after copying artifacts")
 	cmd.Flags().StringVar(&options.Provision, "provision", tmt.ProvisionVirtual,
 		"TMT provisioner: 'virtual' (default) uses QEMU; 'local' uses this Azure Linux 4 host; 'connect' uses SSH")
 	cmd.Flags().StringVar(&options.Connection.Guest, "guest", "", "SSH guest hostname or address (required for connect)")

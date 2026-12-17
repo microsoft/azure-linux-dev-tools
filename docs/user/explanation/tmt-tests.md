@@ -27,9 +27,23 @@ to:
 - **run** the plan against a freshly built Azure Linux image with the
   candidate RPMs installed.
 
-The catalog that does this lives in
-[`base/comps/tmt.tests.toml`](../reference/config/tests.md#tmt-fields) in the
-distro repo; each `[tests.tmt-*]` entry is one pinned plan.
+Azure Linux 4.0 declares tests alongside their components. For example,
+`base/comps/azurelinux-repos/azurelinux-repos.comp.toml` contains:
+
+```toml
+[components.azurelinux-repos]
+spec = { type = "local", path = "azurelinux-repos.spec" }
+render.skip-file-filter = true
+tests.tests = [{ name = "azurelinux-repos" }]
+
+[tests.azurelinux-repos]
+type = "tmt"
+description = "Repository configuration and package access tests"
+kind = "functional"
+tmt.plan = "/tests/plans"
+```
+
+Named catalog tests can also be declared in shared configuration.
 
 ## Concepts
 
@@ -130,6 +144,31 @@ the selected plan(s). **The plan's own `discover` step then decides where the
 tests come from** — azldev does not model that; it only pins (or locally
 materializes) the plan's repo.
 
+There are two useful `--source-dir` shapes:
+
+- **Rendered Azure Linux specs.** After rendering the component
+  with `render.skip-file-filter = true`, point directly at the component's
+  rendered spec directory. For Azure Linux 4.0, the
+  `azurelinux-repos` example is:
+
+  ```sh
+  azldev component test azurelinux-repos \
+    --source-dir specs/a/azurelinux-repos \
+    --plan /tests/plans --image-path IMAGE.qcow2 --rpm CANDIDATE.rpm
+  ```
+
+- **Prepared Fedora dist-git.** Prepare the selected component into a bounded
+  working directory, then run TMT from that output:
+
+  ```sh
+  azldev comp prepare-sources -p which -o DIR
+  azldev component test which --source-dir DIR --plan /plans/ci \
+    --image-path IMAGE.qcow2 --rpm CANDIDATE.rpm
+  ```
+
+In both cases `--source-dir` replaces azldev's catalog-source clone. It does
+not replace URLs or repositories named by the plan's own `discover` step.
+
 ### Guest firewall setup
 
 Virtual runs configure firewalld in the disposable guest without disabling it
@@ -159,12 +198,10 @@ FMF plans and tests. Other test frameworks are unaffected.
 
 TMT copies its run directory to the **same absolute path** on the guest as
 the SSH user. That user must be able to create and write the path there.
-`--become` does not elevate this transfer. By default, azldev works under
-the current directory. From a checkout under `/home/<host-user>`, SSH login
-can succeed but the transfer can fail with `Failed to push workdir to the guest`.
-
-Use `--work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)"` to create a short,
-private directory on the host under a path normally writable on both systems.
+`--become` does not elevate this transfer. Azldev automatically creates a
+short, private run directory under `/var/tmp`, so a checkout under `/home`
+works without `--work-dir`. An explicit `--work-dir` selects only the host
+location for the reusable Python environment and retained artifacts.
 
 ### Developer runs without a mapping
 
@@ -190,7 +227,6 @@ azldev component test hostname \
   --source-dir "$PWD/manual-hostname-tests" \
   --plan /plans/all \
   --image-path /absolute/path/to/azurelinux.qcow2 \
-  --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" \
   --rpm /absolute/path/to/hostname.rpm
 ```
 
@@ -219,7 +255,7 @@ export TMT_SSH_BATCH_MODE=yes
 export TMT_SSH_CONNECT_TIMEOUT=30
 azldev component test example --provision connect \
   --guest 127.0.0.1 --port 22429 --user tester --key ./test-key \
-  --source-dir ./test-tree --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json
+  --source-dir ./test-tree -O json
 ```
 
 Populate the known-hosts file with a verified host key before running; for a
@@ -267,7 +303,7 @@ Use JSON output to locate retained reports and logs:
 ```bash
 azldev component test example --provision virtual \
   --image-path ./image.qcow2 --rpm ./example.rpm --plan /plans/smoke \
-  --work-dir "$(mktemp -d /var/tmp/azl.XXXXXXXX)" -O json >artifacts.json
+  -O json >artifacts.json
 status=$?
 ```
 
@@ -279,15 +315,21 @@ JSON and CSV keep diagnostics on stderr. Example (paths are illustrative):
   {
     "test": "smoke",
     "exitCode": 0,
-    "artifactDir": "/var/tmp/azl.a1b2c3d4/azldev-test-123",
+    "artifactDir": "/home/user/project/build/work/tmt/azldev-test-123",
     "junit": ["001-smoke/native/plans/smoke/report/azldev-junit/junit.xml"]
   }
 ]
 ```
 
 `artifactDir` is a fresh directory containing `setup.log`, each invocation's
-`runner.log`, and its native TMT run directory. JUnit paths are relative to it;
-copy the whole directory to retain diagnostics outside a container. Test-created
+`runner.log`, and a copied native TMT run directory. Virtual and connect TMT
+executions first write into an automatic private host scratch root under
+`/var/tmp`; azldev always copies available native artifacts into `artifactDir`,
+on both success and failure. The scratch root is then removed. Pass
+`--keep-run-dir` to preserve only that host scratch for debugging; it never
+replaces the retained copy, and does not change local-provisioner behavior.
+JUnit paths are relative to `artifactDir`; copy the whole directory to retain
+diagnostics outside a container. Test-created
 payloads may retain restrictive permissions; report discovery does not change them.
 Discovery is best-effort: unreadable or invalid artifact paths produce warnings
 and are omitted, without changing the command's execution result.
@@ -310,7 +352,10 @@ TMT exited zero. Validation can fail before any artifact row exists.
 `--dry-run` previews commands without execution or artifact creation; rows have
 an empty directory/report list and null exit code. Cancellation bounds waiting
 for inherited output pipes, not guest teardown. SIGKILL cannot guarantee output.
-Artifacts persist until the caller removes them. Logs and stderr can contain
+The default retained parent is `<project-work-dir>/tmt`; when no project work
+directory is configured, azldev falls back to the current directory. `--work-dir`
+sets an explicit host parent instead. Artifacts persist until the caller removes
+them. Logs and stderr can contain
 sensitive test output or credentials; restrict access before sharing.
 
 ## Where plans and tests can live

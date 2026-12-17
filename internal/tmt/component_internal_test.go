@@ -442,11 +442,31 @@ func TestAbsoluteRegularFilesExpandsGlobsInSortedOrder(t *testing.T) {
 	assert.Equal(t, []string{"/project/out/a-first.rpm", "/project/out/z-last.rpm"}, paths)
 }
 
-func TestComponentTMTWorkDirDefaultsToCurrentDirectory(t *testing.T) {
+func TestComponentTMTWorkDirDefaultsToProjectWorkDir(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 	require.NoError(t, testEnv.TestOSEnv.Chdir("/artifacts"))
 
 	workDir, err := componentTMTWorkDir(testEnv.Env, "")
+
+	require.NoError(t, err)
+	assert.Equal(t, "/work/tmt", workDir)
+}
+
+func TestComponentTMTWorkDirFallsBackToCurrentDirectory(t *testing.T) {
+	testEnv := testutils.NewTestEnv(t)
+	require.NoError(t, testEnv.TestOSEnv.Chdir("/artifacts"))
+
+	config := *testEnv.Config
+	config.Project.WorkDir = ""
+	options := azldev.NewEnvOptions()
+	options.ProjectDir = testProjectDir
+	options.Config = &config
+	options.DryRunnable = testEnv.DryRunnable
+	options.EventListener = testEnv.EventListener
+	options.Interfaces = testEnv.TestInterfaces
+	env := azldev.NewEnv(t.Context(), options)
+
+	workDir, err := componentTMTWorkDir(env, "")
 
 	require.NoError(t, err)
 	assert.Equal(t, "/artifacts", workDir)
@@ -1365,11 +1385,25 @@ func TestTMTCommandEnv(t *testing.T) {
 				osEnv.SetEnv("TMT_PLUGINS", testCase.pluginsSet)
 			}
 
-			vars := tmtCommandEnv(testEnv.Env, testCase.pluginDir, testCase.provision)
+			vars := tmtCommandEnv(testEnv.Env, testCase.pluginDir, testCase.provision, "")
 
 			assert.Equal(t, testCase.expected, vars)
 		})
 	}
+}
+
+func TestTMTCommandEnvRemoteRunRoot(t *testing.T) {
+	const runRoot = "/var/tmp/azldev-tmt-123456"
+
+	testEnv := testutils.NewTestEnv(t)
+
+	connectVars := tmtCommandEnv(testEnv.Env, "/plugins", ProvisionConnect, runRoot)
+	assert.Contains(t, connectVars, "TMPDIR="+filepath.Join(runRoot, tmtRunTempDir))
+	assert.Contains(t, connectVars, "AZLDEV_TMT_CONNECT_RUN_ROOT="+runRoot)
+
+	virtualVars := tmtCommandEnv(testEnv.Env, "/plugins", ProvisionVirtual, runRoot)
+	assert.Contains(t, virtualVars, "TMPDIR="+filepath.Join(runRoot, tmtRunTempDir))
+	assert.Contains(t, virtualVars, "AZLDEV_TMT_CONNECT_RUN_ROOT=")
 }
 
 func TestPrepareTMTTestDirSSHPlugins(t *testing.T) {
@@ -1388,6 +1422,10 @@ func TestPrepareTMTTestDirSSHPlugins(t *testing.T) {
 			plugin, err := fileutils.ReadFile(env.TestFS, filepath.Join(dir, "azldev_ssh.py"))
 			require.NoError(t, err)
 			assert.Contains(t, string(plugin), "GuestSsh.pull = _azldev_pull")
+			assert.Contains(t, string(plugin), "GuestSsh.stop = _azldev_stop")
+			assert.Contains(t, string(plugin), `sudo -n rm -rf --one-file-system --`)
+			assert.Contains(t, string(plugin), "/var/tmp/azldev-tmt-[0-9]+")
+			assert.Contains(t, string(plugin), "cleanup_error")
 			assert.NotContains(t, string(plugin), "testcloud")
 
 			_, err = env.TestFS.Stat(filepath.Join(dir, "azldev_testcloud.py"))
