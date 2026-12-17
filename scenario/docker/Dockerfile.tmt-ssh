@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/azurelinux/core:4@sha256:e75907a2bfb30e26e3cb6f95803a9aea32811907c33f42cdf1e837dcd85d80bd
+FROM mcr.microsoft.com/azurelinux/core:4@sha256:5fe1ccf3c0baa742722f225ba3bf3500ada81ece86dec4e8f2929cc5da642f33
 
 RUN tdnf -y install openssh-server rsync sudo shadow-utils && tdnf clean all \
     && useradd -m tester \
