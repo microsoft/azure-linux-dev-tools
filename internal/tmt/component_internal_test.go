@@ -158,6 +158,7 @@ func TestInferComponentTestSource(t *testing.T) {
 			var output bytes.Buffer
 
 			previous := slog.Default()
+
 			slog.SetDefault(slog.New(slog.NewTextHandler(&output, nil)))
 			t.Cleanup(func() { slog.SetDefault(previous) })
 

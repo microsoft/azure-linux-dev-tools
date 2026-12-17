@@ -44,7 +44,7 @@ RUN go install github.com/cweill/gotests/gotests@latest && \
     go install github.com/josharian/impl@latest && \
     go install golang.org/x/tools/gopls@latest && \
     go install honnef.co/go/tools/cmd/staticcheck@latest && \
-    curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.1.6
+    curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.15.0
 
 # Set the default shell to bash
 SHELL ["/bin/bash", "-c"]

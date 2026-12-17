@@ -8,23 +8,22 @@ package main
 import (
 	"os"
 
-	"github.com/microsoft/azure-linux-dev-tools/magefiles/mageutil"
-
 	"github.com/magefile/mage/mg"
+	//mage:import
+	_ "github.com/microsoft/azure-linux-dev-tools/magefiles/completions"
 	//mage:import
 	"github.com/microsoft/azure-linux-dev-tools/magefiles/magebuild"
 	//mage:import
 	"github.com/microsoft/azure-linux-dev-tools/magefiles/magecheckfix"
 	//mage:import
-	_ "github.com/microsoft/azure-linux-dev-tools/magefiles/magerelease"
-	//mage:import
 	_ "github.com/microsoft/azure-linux-dev-tools/magefiles/magemutation"
+	//mage:import
+	_ "github.com/microsoft/azure-linux-dev-tools/magefiles/magerelease"
 	//mage:import
 	"github.com/microsoft/azure-linux-dev-tools/magefiles/magescenario"
 	//mage:import
-	_ "github.com/microsoft/azure-linux-dev-tools/magefiles/completions"
-	//mage:import
 	_ "github.com/microsoft/azure-linux-dev-tools/magefiles/magesrc"
+	"github.com/microsoft/azure-linux-dev-tools/magefiles/mageutil"
 )
 
 func init() {
@@ -33,7 +32,7 @@ func init() {
 	// 	TERM=vt100
 	// 	TERM=cygwin
 	// 	TERM=xterm-mono
-	var noColorTerms = map[string]bool{
+	noColorTerms := map[string]bool{
 		"vt100":      false,
 		"cygwin":     false,
 		"xterm-mono": false,

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -202,8 +203,7 @@ func testData() error {
 		return mageutil.PrintAndReturnError(errorText, ErrCoverage, err)
 	}
 
-	args := []string{"test", "-covermode=atomic", "-coverprofile=" + outPath}
-	args = append(args, packages...)
+	args := slices.Concat([]string{"test", "-covermode=atomic", "-coverprofile=" + outPath}, packages)
 
 	output, err := sh.Output(mg.GoCmd(), args...)
 	if err != nil {
@@ -252,8 +252,7 @@ func testGocovIntermediateData() error {
 		return mageutil.PrintAndReturnError(errorText, ErrCoverage, err)
 	}
 
-	args := []string{"test", "-covermode=atomic"}
-	args = append(args, packages...)
+	args := slices.Concat([]string{"test", "-covermode=atomic"}, packages)
 
 	var cmdAbsPath string
 

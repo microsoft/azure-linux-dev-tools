@@ -103,10 +103,9 @@ func (p *ProjectTest) RunInContainer(t *testing.T) *ProjectTestResults {
 	p.project.Serialize(t, projectStagingDir)
 
 	// Create a script that runs the command with the provided arguments.
-	var preCommandLines string
-
+	var preCommandLines strings.Builder
 	for _, pre := range p.preCommands {
-		preCommandLines += "\nazldev -C project -v " + shellquote.Join(pre...)
+		preCommandLines.WriteString("\nazldev -C project -v " + shellquote.Join(pre...))
 	}
 
 	testScript := fmt.Sprintf(`
@@ -118,7 +117,7 @@ rm -rf project/build
 ln -s /var/lib/mock project/build
 %s
 azldev -C project -v %s --output-format json >result.json
-`, preCommandLines, shellquote.Join(p.commandArgs...))
+`, preCommandLines.String(), shellquote.Join(p.commandArgs...))
 
 	// NOTE: We need to run in a privileged container so 'mock' can create its nested root environment.
 	// NOTE: We need to enable networking so 'mock' can download Azure Linux packages to build a root.

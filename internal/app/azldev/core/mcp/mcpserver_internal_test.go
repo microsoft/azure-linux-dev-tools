@@ -59,7 +59,9 @@ func TestStdioServerServesToolsDuringSubscription(t *testing.T) {
 		closePipes()
 
 		select {
-		case <-done:
+		case serverErr := <-done:
+			// Cancellation and closed pipes are the expected shutdown paths.
+			t.Logf("stdio server stopped: %v", serverErr)
 		case <-time.After(5 * time.Second):
 			t.Error("stdio server did not stop after cancellation")
 		}

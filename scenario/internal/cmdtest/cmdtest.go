@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -159,7 +160,8 @@ func (params *commonTestParams) AddDirRecursive(t *testing.T, dst, src string) *
 			return nil // Skip directories.
 		}
 
-		contents, readErr := os.ReadFile(path)
+		// Test-harness walk over a trusted local source tree; symlink races are not a concern.
+		contents, readErr := os.ReadFile(path) //nolint:gosec // G122: see above.
 		if errors.Is(readErr, fs.ErrNotExist) {
 			// The file vanished between being listed and being read (e.g. a transient lock file);
 			// there's nothing meaningful to copy.
@@ -391,15 +393,12 @@ func (cParams *containerTestParams) Run(t *testing.T) (results testhelpers.TestR
 		collateral = collateral.WithSupplementalGroup(group)
 	}
 
-	var cmd []string
-
+	executable := testhelpers.AzlDevBinaryName
 	if cParams.CustomCmd != "" {
-		cmd = []string{cParams.CustomCmd}
-	} else {
-		cmd = []string{testhelpers.AzlDevBinaryName}
+		executable = cParams.CustomCmd
 	}
 
-	cmd = append(cmd, cParams.Args...)
+	cmd := slices.Concat([]string{executable}, cParams.Args)
 
 	results, err = containertest.RunCmdInContainer(t, collateral, cmd, cParams.Timeout)
 	if err != nil {

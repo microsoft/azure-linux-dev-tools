@@ -43,7 +43,7 @@ linters:
     - godox
     - goheader
     - gomoddirectives
-    - gomodguard
+    - gomodguard_v2
     - goprintffuncname
     - gosec
     - gosmopolitan
@@ -131,6 +131,13 @@ linters:
     funlen:
       lines: 80
 
+    goconst:
+      # goconst v1.9.0 started reporting literals inside composite literals (mostly
+      # table-driven test data). Keep the pre-upgrade scope; 'Call' is the default.
+      exclude-types:
+        - Call
+        - CompositeLit
+
     goheader:
       template: |-
         Copyright (c) Microsoft Corporation.
@@ -208,6 +215,12 @@ linters:
           - funlen
           - gocognit
           - cyclop
+        path: '(.+)_test\.go'
+
+      # prealloc v1.1.0 also flags small literal-initialized slices; test fixtures
+      # aren't performance-sensitive, so keep it to production code.
+      - linters:
+          - prealloc
         path: '(.+)_test\.go'
 
 # TODO: enable all formatters we know about (including golines)

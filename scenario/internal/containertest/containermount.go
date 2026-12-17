@@ -5,6 +5,7 @@ package containertest
 
 import (
 	"fmt"
+	"strings"
 )
 
 type ContainerMountFlag string
@@ -66,15 +67,12 @@ func (cm *ContainerMount) ContainerMountString() string {
 
 	// Append flags if any.
 	if len(cm.flags) != 0 {
-		mountString += ":"
-
-		for i, flag := range cm.flags {
-			if i > 0 {
-				mountString += ","
-			}
-
-			mountString += string(flag)
+		flagStrings := make([]string, 0, len(cm.flags))
+		for _, flag := range cm.flags {
+			flagStrings = append(flagStrings, string(flag))
 		}
+
+		mountString += ":" + strings.Join(flagStrings, ",")
 	}
 
 	return mountString

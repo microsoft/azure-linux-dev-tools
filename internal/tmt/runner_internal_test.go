@@ -72,6 +72,7 @@ func TestCollectTMTJUnitUnreadableDirectories(t *testing.T) {
 			var warnings strings.Builder
 
 			prev := slog.Default()
+
 			slog.SetDefault(slog.New(slog.NewTextHandler(&warnings, nil)))
 			t.Cleanup(func() { slog.SetDefault(prev) })
 
