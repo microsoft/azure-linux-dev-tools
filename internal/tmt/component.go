@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
@@ -26,6 +27,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/prereqs"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/retry"
 )
 
 // Options holds options for running component TMT tests.
@@ -112,6 +114,7 @@ const (
 const (
 	tmtCandidateRPMPrepareStepName = "azldev-candidate-rpms"
 	tmtRequirementsFileName        = "requirements.txt"
+	tmtPipRetryInitialDelay        = 10 * time.Second
 )
 
 //go:embed requirements.txt
@@ -662,14 +665,64 @@ func ensureTMTVenv(
 		slog.String("constraints", requirementsPath),
 	)
 
-	if err := runHostCommand(
-		env, setupLog, "", venvPython, "-m", "pip", "install", "--quiet",
-		"--constraint", requirementsPath, requirement,
-	); err != nil {
+	if err := installTMT(env, setupLog, venvPython, requirementsPath, requirement); err != nil {
 		return "", fmt.Errorf("install TMT:\n%w", err)
 	}
 
 	return tmtProgramPath, nil
+}
+
+func installTMT(
+	env *azldev.Env, setupLog string, venvPython string, requirementsPath string, requirement string,
+) error {
+	retryConfig := retry.DefaultConfig()
+	retryConfig.MaxAttempts = env.NetworkRetries()
+	retryConfig.InitialDelay = tmtPipRetryInitialDelay
+
+	var terminalErr error
+
+	err := retry.Do(env, retryConfig, func() error {
+		var diagnostics strings.Builder
+
+		command := exec.CommandContext(
+			env, venvPython, "-m", "pip", "install", "--quiet",
+			"--constraint", requirementsPath, requirement,
+		)
+
+		command.Stderr = &diagnostics
+
+		_, _, commandErr := runCapturedTMTCommand(env, command, setupLog, false)
+		if commandErr == nil {
+			return nil
+		}
+
+		if !retryableTMTPipDiagnostics(diagnostics.String()) {
+			// retry.Do retries every non-nil error. Preserve permanent failures separately.
+			terminalErr = commandErr
+
+			return nil
+		}
+
+		return commandErr
+	})
+
+	if terminalErr != nil {
+		return terminalErr
+	}
+
+	if err != nil {
+		return fmt.Errorf("retry TMT pip install:\n%w", err)
+	}
+
+	return nil
+}
+
+var pipHTTPFailure = regexp.MustCompile(`(?i)\b(?:http(?: error)?|error:|too many) (?:404|5\d\d)\b`)
+
+func retryableTMTPipDiagnostics(diagnostics string) bool {
+	// With '--quiet', pip can hide an index-page error behind a missing distribution.
+	return pipHTTPFailure.MatchString(diagnostics) ||
+		strings.Contains(strings.ToLower(diagnostics), "no matching distribution found")
 }
 
 func tmtInstallRequirement(provision string) string {

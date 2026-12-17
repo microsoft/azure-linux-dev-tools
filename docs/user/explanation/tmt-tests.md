@@ -78,6 +78,13 @@ The `discover` step is the pivotal one for layout: it decides whether tests are
 read from the same repo as the plan, from a different repo, or extracted from the
 packaged source tarball.
 
+## Installing TMT
+
+azldev installs TMT in `<work-dir>/tmt/venv` using your normal pip
+configuration. To choose a package index, configure `pip.conf` or set
+`PIP_INDEX_URL` before running azldev. pip also honors `PIP_EXTRA_INDEX_URL`
+and `PIP_CONFIG_FILE`.
+
 ## How azldev pins and runs a plan
 
 An entry in the catalog names one plan and the repo it lives in:
