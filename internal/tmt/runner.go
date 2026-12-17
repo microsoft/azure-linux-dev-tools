@@ -184,7 +184,7 @@ func finishRemoteTMTRun(env *azldev.Env, root string, settings tmtRunSettings) e
 	if err != nil || settings.KeepRunDir {
 		slog.Info("Keeping TMT run directory", "path", root)
 	} else if removeErr := env.FS().RemoveAll(root); removeErr != nil {
-		err = errors.Join(err, fmt.Errorf("remove TMT run directory %#q:\n%w", root, removeErr))
+		return fmt.Errorf("remove TMT run directory %#q:\n%w", root, removeErr)
 	}
 
 	return err

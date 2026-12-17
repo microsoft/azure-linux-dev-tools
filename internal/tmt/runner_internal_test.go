@@ -347,12 +347,13 @@ func TestFailedCopyPreservesNativeArtifacts(t *testing.T) {
 	require.NoError(t, env.TestFS.Mkdir(filepath.Join(root, "native"), fileperms.PrivateDir))
 	report := filepath.Join(root, "native", "results.yaml")
 	require.NoError(t, fileutils.WriteFile(env.TestFS, report, []byte("results"), fileperms.PrivateFile))
-	require.NoError(t, env.TestFS.Mkdir("/retained", fileperms.PrivateDir))
-	require.NoError(t, fileutils.WriteFile(env.TestFS, "/retained/native", nil, fileperms.PrivateFile))
+	original := env.TestFS
+	env.TestFS = unreadableArtifactFS{FS: original, blocked: filepath.Join(root, "native"), err: fs.ErrPermission}
 
 	err = finishRemoteTMTRun(env.Env, root, tmtRunSettings{WorkDir: "/retained"})
 	require.ErrorContains(t, err, root)
-	data, err := fileutils.ReadFile(env.TestFS, report)
+	require.ErrorIs(t, err, fs.ErrPermission)
+	data, err := fileutils.ReadFile(original, report)
 	require.NoError(t, err)
 	assert.Equal(t, "results", string(data))
 }
