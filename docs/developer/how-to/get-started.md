@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **go 1.25+** - Required for building and running the application
+- **go 1.27.3+** - Required for building and running the application
 - **git** - For version control and submitting changes
 - **mage** - Our build automation tool
 

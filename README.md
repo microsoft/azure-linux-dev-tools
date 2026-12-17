@@ -28,6 +28,8 @@ It supports:
 
    Note: `mock-rpmautospec` plugin hooks `rpmautospec` into mock's build lifecycle. It pulls `rpmautospec` as a dependency which processes `%autorelease` and `%autochangelog` macros in spec files.
 
+   Building `azldev` requires Go 1.27.3 or newer. Check with `go version`.
+
 1. Install `azldev`:
 
     ```console
