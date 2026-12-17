@@ -340,6 +340,23 @@ func TestValidateRemoteTMTRunDir(t *testing.T) {
 	}
 }
 
+func TestFailedCopyPreservesNativeArtifacts(t *testing.T) {
+	env := testutils.NewTestEnv(t)
+	root, err := prepareRemoteTMTRunDir(env.Env)
+	require.NoError(t, err)
+	require.NoError(t, env.TestFS.Mkdir(filepath.Join(root, "native"), fileperms.PrivateDir))
+	report := filepath.Join(root, "native", "results.yaml")
+	require.NoError(t, fileutils.WriteFile(env.TestFS, report, []byte("results"), fileperms.PrivateFile))
+	require.NoError(t, env.TestFS.Mkdir("/retained", fileperms.PrivateDir))
+	require.NoError(t, fileutils.WriteFile(env.TestFS, "/retained/native", nil, fileperms.PrivateFile))
+
+	err = finishRemoteTMTRun(env.Env, root, tmtRunSettings{WorkDir: "/retained"})
+	require.ErrorContains(t, err, root)
+	data, err := fileutils.ReadFile(env.TestFS, report)
+	require.NoError(t, err)
+	assert.Equal(t, "results", string(data))
+}
+
 func TestPrepareRemoteTMTRunDirDryRunDoesNotCreateHostDirectory(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 	options := azldev.NewEnvOptions()

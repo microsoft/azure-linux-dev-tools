@@ -180,7 +180,8 @@ func finishRemoteTMTRun(env *azldev.Env, root string, settings tmtRunSettings) e
 		err = fmt.Errorf("copy TMT artifacts from %#q to %#q:\n%w", source, destination, err)
 	}
 
-	if settings.KeepRunDir {
+	// A failed transfer leaves the only complete copy in the scratch directory.
+	if err != nil || settings.KeepRunDir {
 		slog.Info("Keeping TMT run directory", "path", root)
 	} else if removeErr := env.FS().RemoveAll(root); removeErr != nil {
 		err = errors.Join(err, fmt.Errorf("remove TMT run directory %#q:\n%w", root, removeErr))
