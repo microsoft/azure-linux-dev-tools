@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
@@ -39,6 +40,7 @@ type Options struct {
 	WorkDir    string
 	Provision  string
 	Connection ConnectionOptions
+	KeepRunDir bool
 	// SourceDir points tmt straight at a local fmf tree instead of cloning the
 	// catalog 'source' — any directory with an fmf root works, whether produced
 	// by 'azldev component render' (with render.skip-file-filter=true) or
@@ -97,8 +99,9 @@ type tmtRunSettings struct {
 	Connection     ConnectionOptions
 	// SourceDir, when set, runs tmt straight from this local fmf tree instead of
 	// cloning the catalog 'source' (see Options.SourceDir).
-	SourceDir string
-	SetupLog  string
+	SourceDir  string
+	SetupLog   string
+	KeepRunDir bool
 }
 
 const (
@@ -196,8 +199,12 @@ def _azldev_prepare_ssh_key(self, *args, **kwargs):
 testcloud.GuestTestcloud.prepare_ssh_key = _azldev_prepare_ssh_key
 `
 
-const sshPullPlugin = `from tmt.guest import GuestSsh
-from tmt.utils import Command
+const sshPullPlugin = `import os
+import re
+import shlex
+
+from tmt.guest import GuestSsh
+from tmt.utils import Command, GeneralError, ShellScript
 
 # TMT pulls each finish task's data over the unprivileged SSH connection
 # immediately after that task finishes. An appended finish task is therefore
@@ -212,6 +219,49 @@ def _azldev_pull(self, source=None, destination=None, options=None):
 	return _azldev_original_pull(self, source=source, destination=destination, options=options)
 
 GuestSsh.pull = _azldev_pull
+
+_azldev_connect_run_root = os.environ.get("AZLDEV_TMT_CONNECT_RUN_ROOT")
+if _azldev_connect_run_root and re.fullmatch(
+	r"/var/tmp/azldev-tmt-[0-9]+", _azldev_connect_run_root
+) is None:
+	raise GeneralError(
+		f"Invalid AZLDEV_TMT_CONNECT_RUN_ROOT '{_azldev_connect_run_root}'."
+	)
+
+_azldev_original_stop = GuestSsh.stop
+
+def _azldev_stop(self, logger):
+	# This hook runs from tmt's cleanup step, after the final finish and report
+	# pulls. The host-only sentinel prevents deletion if connect points back to
+	# the host or otherwise sees the same directory.
+	cleanup_error = None
+	if _azldev_connect_run_root and not self.is_dry_run:
+		root = shlex.quote(_azldev_connect_run_root)
+		sentinel = shlex.quote(f"{_azldev_connect_run_root}/.azldev-tmt-host")
+		try:
+			self.execute(
+				ShellScript(
+					f"if test -e {sentinel} || test -L {sentinel}; then exit 0; fi\n"
+					f"sudo -n rm -rf --one-file-system -- {root}"
+				),
+				silent=True,
+			)
+		except BaseException as error:
+			cleanup_error = error
+
+	try:
+		_azldev_original_stop(self, logger)
+	except BaseException as stop_error:
+		if cleanup_error is not None:
+			raise GeneralError(
+				f"Remote cleanup failed ({cleanup_error}); original SSH teardown also failed."
+			) from stop_error
+		raise
+
+	if cleanup_error is not None:
+		raise cleanup_error
+
+GuestSsh.stop = _azldev_stop
 `
 
 // RunComponentTests runs the component's selected TMT tests with retained artifacts.
@@ -286,6 +336,7 @@ func RunComponentTests(
 		Provision:  options.Provision,
 		SourceDir:  sourceDir,
 		Connection: connection,
+		KeepRunDir: options.KeepRunDir,
 	}
 
 	return executeComponentTMTTests(env, options.WorkDir, resolved, settings)
@@ -759,6 +810,10 @@ func tmtInstallRequirement(provision string) string {
 
 func componentTMTWorkDir(env *azldev.Env, configuredWorkDir string) (string, error) {
 	if configuredWorkDir == "" {
+		if env.WorkDir() != "" {
+			return filepath.Join(env.WorkDir(), "tmt"), nil
+		}
+
 		workDir, err := env.OSEnv().Getwd()
 		if err != nil {
 			return "", fmt.Errorf("get current working directory:\n%w", err)
@@ -907,7 +962,6 @@ func runOneTMTTest(
 
 	testDir := settings.WorkDir
 	repoDir := filepath.Join(testDir, "repo")
-	tmtWorkDir := filepath.Join(testDir, "native")
 
 	pluginDir, err := prepareTMTTestDir(env, testDir, settings)
 	if err != nil {
@@ -951,10 +1005,35 @@ func runOneTMTTest(
 		}
 	}
 
+	return executeTMTPlan(env, settings, result, config, runDir, pluginDir, hardwareArgs)
+}
+
+func executeTMTPlan(
+	env *azldev.Env, settings tmtRunSettings, result *azldev.TestRunResult, config tmtConfig,
+	runDir, pluginDir string, hardwareArgs []string,
+) (err error) {
+	testDir := settings.WorkDir
+	tmtWorkDir := filepath.Join(testDir, "native")
+
+	tmtRunDir := ""
+	if settings.Provision == ProvisionVirtual || settings.Provision == ProvisionConnect {
+		tmtRunDir, err = prepareRemoteTMTRunDir(env)
+		if err != nil {
+			return err
+		}
+
+		tmtWorkDir = filepath.Join(tmtRunDir, "native")
+
+		defer func() {
+			err = errors.Join(err, finishRemoteTMTRun(env, tmtRunDir, settings))
+		}()
+	}
+
 	args := componentTMTArgs(config, tmtWorkDir, settings, hardwareArgs)
 
 	result.ExitCode, err = runTMTCommand(
-		env, filepath.Join(testDir, "runner.log"), runDir, pluginDir, settings.TMTProgramPath, settings.Provision, args...,
+		env, filepath.Join(testDir, "runner.log"), runDir, pluginDir, settings.TMTProgramPath,
+		settings.Provision, tmtRunDir, args...,
 	)
 
 	return err
@@ -1344,12 +1423,23 @@ func runHostCommandOutput(env *azldev.Env, logPath string, dir string, program s
 // [tmtCommandEnv] layered on top of the inherited process environment. The exit
 // code is absent if the process did not start or was terminated by a signal.
 func runTMTCommand(
-	env *azldev.Env, logPath string, dir string, pluginDir string, tmtProgramPath string, provision string, args ...string,
+	env *azldev.Env, logPath string, dir string, pluginDir string, tmtProgramPath string,
+	provision string, runRoot string, args ...string,
 ) (*int, error) {
 	command := exec.CommandContext(env, tmtProgramPath, args...)
 	command.Dir = dir
 
-	command.Env = append(os.Environ(), tmtCommandEnv(env, pluginDir, provision)...)
+	if runRoot != "" && !env.DryRun() {
+		if err := validateRemoteTMTRunDir(runRoot); err != nil {
+			return nil, err
+		}
+	}
+
+	command.Env = append(os.Environ(), tmtCommandEnv(env, pluginDir, provision, runRoot)...)
+	if provision == ProvisionVirtual || provision == ProvisionConnect {
+		configureRemoteTMTCommand(command, syscall.Kill)
+	}
+
 	_, exitCode, err := runCapturedTMTCommand(env, command, logPath, false)
 
 	return exitCode, err
@@ -1357,7 +1447,7 @@ func runTMTCommand(
 
 // tmtCommandEnv returns the environment variables azldev adds on top of the
 // inherited process environment when invoking TMT.
-func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string {
+func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string, runRoot string) []string {
 	var vars []string
 
 	if pluginDir != "" {
@@ -1378,6 +1468,15 @@ func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string
 	// refuses to do without an explicit acknowledgement.
 	if provision == tmtProvisionLocal {
 		vars = append(vars, "TMT_FEELING_SAFE=1")
+	}
+
+	if runRoot != "" {
+		vars = append(vars, "TMPDIR="+filepath.Join(runRoot, tmtRunTempDir))
+		if provision == ProvisionConnect {
+			vars = append(vars, "AZLDEV_TMT_CONNECT_RUN_ROOT="+runRoot)
+		} else {
+			vars = append(vars, "AZLDEV_TMT_CONNECT_RUN_ROOT=")
+		}
 	}
 
 	return vars

@@ -78,8 +78,14 @@ func TestComponentTestArtifacts(t *testing.T) {
 	for _, failure := range []string{"", "test", "setup", "no-report"} {
 		t.Run(failure, func(t *testing.T) {
 			env := reportTestEnv(t)
+			remoteRunRoot := ""
 			env.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
-				require.Equal(t, 2*time.Second, cmd.WaitDelay)
+				expectedWaitDelay := 2 * time.Second
+				if filepath.Base(cmd.Args[0]) == tmtProgram {
+					expectedWaitDelay = 30 * time.Second
+				}
+
+				require.Equal(t, expectedWaitDelay, cmd.WaitDelay)
 				_, err := io.WriteString(cmd.Stdout, "noisy stdout\n")
 				require.NoError(t, err)
 				_, err = io.WriteString(cmd.Stderr, "noisy stderr\n")
@@ -95,6 +101,7 @@ func TestComponentTestArtifacts(t *testing.T) {
 
 				native := cmd.Args[slices.Index(cmd.Args, "--id")+1]
 				store := cmd.Args[slices.Index(cmd.Args, "--workdir-root")+1]
+				remoteRunRoot = filepath.Dir(native)
 				assert.Equal(t, filepath.Join(filepath.Dir(native), "workdir-root"), store)
 				assert.NotEqual(t, filepath.Dir(filepath.Dir(native)), store, "do not chmod the private artifact root")
 				assert.Less(t, slices.Index(cmd.Args, "--workdir-root"), slices.Index(cmd.Args, "plan"))
@@ -137,8 +144,20 @@ func TestComponentTestArtifacts(t *testing.T) {
 
 			assert.Len(t, result.JUnit, expectedReports)
 
+			expectedPaths := []string{}
+			if expectedReports != 0 {
+				expectedPaths = []string{
+					"001-hostname/native/plans/all/report/azldev-junit/junit.xml",
+					"001-hostname/native/report/azldev-junit/junit.xml",
+				}
+			}
+
+			assert.Equal(t, expectedPaths, result.JUnit)
+
 			for _, path := range result.JUnit {
 				require.True(t, filepath.IsLocal(path))
+				assert.True(t, strings.HasPrefix(path, "001-hostname/native/"),
+					"JSON paths must point to copied native artifacts")
 				assert.NotContains(t, path, "supplied-junit")
 				_, err := env.TestFS.Stat(filepath.Join(result.ArtifactDir, path))
 				require.NoError(t, err)
@@ -148,6 +167,11 @@ func TestComponentTestArtifacts(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, string(log), "noisy stdout")
 			assert.Contains(t, string(log), "noisy stderr")
+
+			if remoteRunRoot != "" {
+				_, err = env.TestFS.Stat(remoteRunRoot)
+				require.ErrorIs(t, err, os.ErrNotExist, "temporary TMT run directory should be cleaned up")
+			}
 		})
 	}
 }
@@ -211,12 +235,12 @@ func TestComponentTestFreshArtifactsAfterFailure(t *testing.T) {
 
 type unreadableArtifactFS struct {
 	opctx.FS
-	blocked string
-	err     error
+	blockedSuffix string
+	err           error
 }
 
 func (fs unreadableArtifactFS) Open(path string) (afero.File, error) {
-	if path == fs.blocked {
+	if strings.HasSuffix(path, fs.blockedSuffix) {
 		return nil, &os.PathError{Op: "open", Path: path, Err: fs.err}
 	}
 
@@ -224,7 +248,7 @@ func (fs unreadableArtifactFS) Open(path string) (afero.File, error) {
 }
 
 func (fs unreadableArtifactFS) Stat(path string) (os.FileInfo, error) {
-	if strings.HasPrefix(path, fs.blocked+string(filepath.Separator)) {
+	if strings.HasSuffix(path, fs.blockedSuffix) {
 		return nil, &os.PathError{Op: "stat", Path: path, Err: fs.err}
 	}
 
@@ -235,7 +259,9 @@ func TestComponentTestDiscoveryPreservesRunnerError(t *testing.T) {
 	runnerErr := errors.New("test runner failed")
 	for _, runErr := range []error{nil, runnerErr} {
 		env := reportTestEnv(t)
-		filesystem := &unreadableArtifactFS{FS: env.TestFS, blocked: "/unused", err: os.ErrPermission}
+		filesystem := &unreadableArtifactFS{
+			FS: env.TestFS, blockedSuffix: filepath.Join("001-hostname", "native"), err: os.ErrPermission,
+		}
 		configureReportTestEnv(t, env, filesystem, false)
 		env.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
 			if filepath.Base(cmd.Args[0]) != tmtProgram {
@@ -244,7 +270,6 @@ func TestComponentTestDiscoveryPreservesRunnerError(t *testing.T) {
 
 			native := cmd.Args[slices.Index(cmd.Args, "--id")+1]
 			require.NoError(t, env.TestFS.MkdirAll(native, fileperms.PrivateDir))
-			filesystem.blocked = native
 
 			return runErr
 		}

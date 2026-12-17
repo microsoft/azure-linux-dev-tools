@@ -47,7 +47,7 @@ func TestNewComponentTestCmd(t *testing.T) {
 
 	for _, name := range []string{
 		"image-path", "rpm", "test", "test-source", "work-dir", "provision", "source-dir", "plan", "from-spec",
-		"guest", "port", "user", "key",
+		"guest", "port", "user", "key", "keep-run-dir",
 	} {
 		assert.NotNil(t, cmd.Flags().Lookup(name), "%s flag should be registered", name)
 	}
@@ -55,6 +55,12 @@ func TestNewComponentTestCmd(t *testing.T) {
 	fromSpec := cmd.Flags().Lookup("from-spec")
 	require.NotNil(t, fromSpec)
 	assert.NotEmpty(t, fromSpec.Deprecated, "--from-spec should be marked deprecated")
+
+	keepRunDir := cmd.Flags().Lookup("keep-run-dir")
+	require.NotNil(t, keepRunDir)
+	assert.Equal(t, "false", keepRunDir.DefValue)
+	assert.Contains(t, keepRunDir.Usage, "virtual/connect")
+	assert.Contains(t, cmd.Long, "project work directory's 'tmt' subdirectory")
 
 	// Removed flags: memory, firmware, connection
 	for _, name := range []string{"memory", "firmware", "connection"} {
@@ -102,10 +108,7 @@ func TestComponentTestCmdPreflightsBeforePreparingEnvironment(t *testing.T) {
 	assert.Empty(t, testEnv.CommandsExecuted, "no venv/pip commands should run before the preflight check")
 }
 
-// TestComponentTestCmdRejectsOverlappingSourceAndWorkDir covers the scenario
-// from the review finding: '--source-dir .' from the project root with the
-// default (cwd) work directory makes the managed per-test directory a child
-// of the supplied source tree.
+// Managed test directories must not modify the supplied source tree.
 func TestComponentTestCmdRejectsOverlappingSourceAndWorkDir(t *testing.T) {
 	testEnv := newTMTTestEnv(t, nil)
 	require.NoError(t, fileutils.WriteFile(
@@ -118,7 +121,7 @@ func TestComponentTestCmdRejectsOverlappingSourceAndWorkDir(t *testing.T) {
 	cmd := component.NewComponentTestCmd()
 	cmd.SetArgs([]string{
 		testTMTComponentName, "--image-path", testImagePath, "--rpm", testRPMPath,
-		"--plan", "/plans/all", "--source-dir", ".",
+		"--plan", "/plans/all", "--source-dir", ".", "--work-dir", ".",
 	})
 
 	err := cmd.ExecuteContext(testEnv.Env)
