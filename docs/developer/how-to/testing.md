@@ -123,6 +123,10 @@ tests share the production pins in
 `internal/tmt/requirements.txt`, which Dependabot tracks. Broad `mage e2e` also runs
 the privileged image-builder test independently of the virtual quarantine.
 
+The [TMT installer](../../user/explanation/tmt-tests.md#installing-tmt) uses
+the pip configuration where azldev runs. For containerized tests, configure
+the index inside the container, not on the host.
+
 ## Mutation Testing
 
 Mutation testing measures how good the tests actually are (as opposed to mere line coverage) by

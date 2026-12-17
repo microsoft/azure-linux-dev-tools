@@ -1,4 +1,13 @@
 version: 2
+registries:
+  pypi-mirror:
+    type: python-index
+    url: https://packagefeedproxy.microsoft.io/pypi/simple/
+    replaces-base: true
+  pypi-mirror-artifacts:
+    type: python-index
+    url: https://ms-feed-25.pkgs.visualstudio.com/6f084628-a36d-42cb-934d-057357e379dc/_packaging/49d7402f-07bb-4b18-a9ce-086e6e98a554/pypi/simple/
+
 updates:
   # GitHub actions - take version updates weekly
   - package-ecosystem: "github-actions"
@@ -41,6 +50,7 @@ updates:
   # Python lint tools
   - package-ecosystem: "pip"
     directory: "/"
+    registries: [pypi-mirror, pypi-mirror-artifacts]
     schedule:
       interval: "weekly"
     cooldown:
@@ -111,6 +121,7 @@ updates:
   # TMT component-test runtime
   - package-ecosystem: "pip"
     directory: "/internal/tmt"
+    registries: [pypi-mirror, pypi-mirror-artifacts]
     schedule:
       interval: "weekly"
     cooldown:

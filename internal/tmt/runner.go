@@ -235,7 +235,12 @@ func runCapturedTMTCommand(
 		stdout = os.Stderr
 	}
 
-	command.Stderr = io.MultiWriter(log, os.Stderr)
+	stderrWriters := []io.Writer{log, os.Stderr}
+	if command.Stderr != nil {
+		stderrWriters = append(stderrWriters, command.Stderr)
+	}
+
+	command.Stderr = io.MultiWriter(stderrWriters...)
 	if !captureOutput {
 		command.Stdout = io.MultiWriter(log, stdout)
 	}
