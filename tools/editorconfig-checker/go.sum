@@ -1,7 +1,7 @@
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/editorconfig-checker/editorconfig-checker/v3 v3.11.3 h1:15rFaYche1gMPQDp5hHKitDvjOJgQWqtu6+paDyEosc=
-github.com/editorconfig-checker/editorconfig-checker/v3 v3.11.3/go.mod h1:aCyoUbMGeHKjKYEtZuQk27golxutD/3o1DeP/x+p6eI=
+github.com/editorconfig-checker/editorconfig-checker/v3 v3.11.1 h1:PMiVPghyO7JSKLh87UfVdJUUC/qzT2oqVUxeEfazOzw=
+github.com/editorconfig-checker/editorconfig-checker/v3 v3.11.1/go.mod h1:9W53jUVb5cBaBWslsOEDXDya3i7v3g2JDxOuqUXdyeE=
 github.com/editorconfig/editorconfig-core-go/v2 v2.6.4 h1:CHwUbBVVyKWRX9kt5A/OtwhYUJB32DrFp9xzmjR6cac=
 github.com/editorconfig/editorconfig-core-go/v2 v2.6.4/go.mod h1:JWRVKHdVW+dkv6F8p+xGCa6a+TyMrqsFbFkSs/aQkrQ=
 github.com/gabriel-vasile/mimetype v1.4.15 h1:05iP/CYtZ/w455R/KZM6rZ5ieAdh99UPtd+d3YzLmaI=
