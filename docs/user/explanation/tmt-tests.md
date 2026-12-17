@@ -123,6 +123,23 @@ the selected plan(s). **The plan's own `discover` step then decides where the
 tests come from** — azldev does not model that; it only pins (or locally
 materializes) the plan's repo.
 
+### Guest firewall setup
+
+Virtual runs configure firewalld in the disposable guest without disabling it
+or changing the base image or host firewall. For cloud-init guests, azldev allows
+SSH and, with session-mode networking, guest TCP port 10022. The pinned
+testcloud 0.13.0 uses that separate HTTP endpoint to check readiness before SSH;
+its QEMU forward listens only on the host's loopback address (`127.0.0.1`).
+System-mode networking does not need the readiness-port allowance.
+
+The SSH allowance is runtime-only. The session-mode readiness rule is saved
+in the disposable guest before azldev opens the runtime port. This way, azldev
+does not open the runtime port if saving the rule fails, and firewalld restores
+a saved rule after a hard reboot. If `firewall-cmd` is absent or
+firewalld reports that it is not running, setup logs the condition and skips the
+rules without starting the firewall. Other state-query failures and failed rule
+updates produce errors in the guest's cloud-init output.
+
 ### One mapping per package
 
 A package may have zero or one TMT mapping in metadata: either dist-git or
