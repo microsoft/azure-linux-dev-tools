@@ -7,6 +7,80 @@ All notable changes to `azldev` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-18
+
+### Added
+
+- **Component tests**
+  - **Native TMT reports.** `azldev component test -O json` reports TMT's exit
+    code, the artifact directory, and any JUnit reports found, including when
+    tests fail. azldev adds TMT's native JUnit reporter without replacing the
+    plan's existing reporters and retains native results and logs for diagnosis.
+    ([#396](https://github.com/microsoft/azure-linux-dev-tools/pull/396))
+  - **Testing on an existing SSH guest.** Use `--provision connect` with
+    `--guest`, `--user`, and `--key` to run a TMT plan on a disposable guest
+    without building an image or starting a VM. Use a non-root account with
+    passwordless `sudo`. Pass `--rpm` to test candidate packages, or omit it
+    to let the plan manage package installation.
+    ([#422](https://github.com/microsoft/azure-linux-dev-tools/pull/422))
+
+### Changed
+
+- **Component tests**
+  - **Guest work directories and retained artifacts.** Virtual and SSH runs use
+    a short, private path under `/var/tmp`, so the guest's SSH user no longer
+    needs to recreate the host's project path. Available results are copied back
+    on success or failure to `<project-work-dir>/tmt` by default, or to the
+    host directory selected by `--work-dir`. Use `--keep-run-dir` to keep the
+    host scratch directory for debugging. If copying fails, azldev preserves
+    the original results and reports where to recover them.
+    ([#491](https://github.com/microsoft/azure-linux-dev-tools/pull/491))
+  - **Non-root SSH for virtual tests.** Virtual runs use the plan's non-root
+    user, or `azureuser` if the plan omits the user or specifies `root`. Use
+    `--user` to select a different non-root account with passwordless `sudo`.
+    ([#489](https://github.com/microsoft/azure-linux-dev-tools/pull/489))
+  - **Component test agent guidance.** The emitted `azldev-build-component`
+    skill explains how to read JSON test results and retained artifacts, run
+    tests on existing SSH guests, and choose non-root SSH accounts.
+    ([#396](https://github.com/microsoft/azure-linux-dev-tools/pull/396),
+    [#422](https://github.com/microsoft/azure-linux-dev-tools/pull/422),
+    [#489](https://github.com/microsoft/azure-linux-dev-tools/pull/489),
+    [#491](https://github.com/microsoft/azure-linux-dev-tools/pull/491))
+- **Spec editing and overlays**
+  - **Inherited overlay file discovery.** The overlay configuration reference
+    and the emitted `azldev-overlays`, `azldev-comp-toml`, and
+    `azldev-overlay-metadata` skills explain when inherited `overlay-files`
+    patterns already cover a component. They also explain that an `overlays/`
+    directory alone does not enable discovery, an explicit list replaces
+    inherited patterns, and `overlay-files = []` disables them.
+    ([#471](https://github.com/microsoft/azure-linux-dev-tools/pull/471))
+  - **Patch registration and application.** The overlay reference and emitted
+    `azldev-overlays` skill explain that `patch-add` registers a patch without
+    adding application commands. They describe how to inspect the parsed `%prep`
+    section, apply patches with mixed strip levels, and update application
+    commands after `patch-remove`.
+    ([#487](https://github.com/microsoft/azure-linux-dev-tools/pull/487))
+
+### Fixed
+
+- **Component tests**
+  - **Virtual guest readiness.** The guest firewall now allows testcloud's
+    readiness check in session mode, including after a hard reboot. The
+    readiness endpoint is forwarded only to the host's loopback interface.
+    ([#476](https://github.com/microsoft/azure-linux-dev-tools/pull/476))
+  - **Custom TMT plugins.** Virtual runs load plugins from the caller's
+    `TMT_PLUGINS` alongside azldev's testcloud plugin.
+    ([#472](https://github.com/microsoft/azure-linux-dev-tools/pull/472))
+  - **TMT installation retries.** Setting up the TMT environment retries
+    transient pip failures while honoring the caller's pip configuration.
+    ([#490](https://github.com/microsoft/azure-linux-dev-tools/pull/490))
+- **Configuration**
+  - **Resolved component configuration.** `azldev config dump` now shows
+    inherited defaults, expanded overlay files, and components discovered
+    through group spec globs. JSON output also includes lock data and rendered
+    spec directories when available; TOML omits those runtime fields.
+    ([#337](https://github.com/microsoft/azure-linux-dev-tools/pull/337))
+
 ## [1.3.0] - 2026-12-04
 
 ### Added
