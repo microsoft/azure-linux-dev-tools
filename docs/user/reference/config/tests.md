@@ -26,20 +26,29 @@ can evolve independently.
 | Lisa | `lisa` | table | When `type = "lisa"` | LISA-specific configuration (see [LISA fields](#lisa-fields)) |
 | Tmt | `tmt` | table | When `type = "tmt"` | TMT plan configuration (see [TMT fields](#tmt-fields)) |
 | Pytest | `pytest` | table | When `type = "pytest"` | pytest-specific configuration (see [Pytest fields](#pytest-fields)) |
+| ADO pipeline | `ado-pipeline` | table | No | Only for `type = "ado_pipeline"`: pipeline repository ref and/or commit (see [Azure DevOps pipeline tests](#azure-devops-pipeline-tests)) |
 
 Exactly one framework subtable must be present, and it must match `type`; the
 other two must be absent (the loader rejects a missing or mismatched subtable).
-An `ado_pipeline` test is the exception: it takes no framework subtable (see
+An `ado_pipeline` test is the exception: it takes no `pytest`, `lisa`, or `tmt`
+subtable, only an optional `ado-pipeline` subtable (see
 [Azure DevOps pipeline tests](#azure-devops-pipeline-tests)).
 
 ### Azure DevOps Pipeline Tests
 
 A `type = "ado_pipeline"` test is metadata-only: external orchestration runs
 it by queuing an Azure DevOps pipeline, which it selects by the test's name.
-The pipeline, its repository ref, and the commit are configured in that
-orchestration service, not in azldev, so the test has no framework subtable
-and any `pytest`, `lisa`, or `tmt` subtable is rejected. `azldev image test`
-cannot run it locally.
+`azldev image test` cannot run it locally.
+
+The optional `[tests.<name>.ado-pipeline]` subtable requests which revision of
+the pipeline's repository to run. The orchestrator decides whether to honor it
+(for example, only refs on its allow-list), and uses its own configured ref
+when the subtable is omitted.
+
+| Field | TOML Key | Type | Description |
+|-------|----------|------|-------------|
+| Ref | `ref` | string | Branch or tag to run, as a full `refs/heads/` or `refs/tags/` ref. Without `commit`, the pipeline runs the ref's latest commit. |
+| Commit | `commit` | string | Full 40-character hex commit SHA to run. |
 
 ```toml
 [tests.image-smoke]
@@ -47,6 +56,9 @@ type                  = "ado_pipeline"
 description           = "Image smoke validation run by an Azure DevOps pipeline"
 kind                  = "functional"
 required-capabilities = ["machine-bootable"]
+
+[tests.image-smoke.ado-pipeline]
+ref = "refs/heads/main"
 ```
 
 ### LISA Fields
