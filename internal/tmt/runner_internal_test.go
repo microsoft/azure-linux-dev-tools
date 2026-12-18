@@ -52,6 +52,31 @@ func (fs ownerWritableArtifactFS) OpenFile(path string, flags int, mode os.FileM
 	return fs.FS.OpenFile(path, flags, mode)
 }
 
+func (fs ownerWritableArtifactFS) RemoveAll(root string) error {
+	if err := afero.Walk(fs.FS, root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if !info.IsDir() {
+			dir, err := fs.Stat(filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+
+			if dir.Mode().Perm()&0o300 != 0o300 {
+				return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission}
+			}
+		}
+
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	return fs.FS.RemoveAll(root)
+}
+
 func (fs unreadableArtifactFS) Open(path string) (afero.File, error) {
 	if path == fs.blocked {
 		return nil, &os.PathError{Op: "open", Path: path, Err: fs.err}
@@ -376,11 +401,14 @@ func TestFailedCopyPreservesNativeArtifacts(t *testing.T) {
 	assert.Equal(t, "results", string(data))
 }
 
-func TestCopyTMTNativeArtifactsPreservesReadOnlyDirectories(t *testing.T) {
+func TestFinishRemoteTMTRunPreservesReadOnlyArtifactsAndRemovesScratch(t *testing.T) {
 	const readOnly = 0o555
 
 	env := testutils.NewTestEnv(t)
-	sourceDir := "/scratch/native"
+	root, err := prepareRemoteTMTRunDir(env.Env)
+	require.NoError(t, err)
+
+	sourceDir := filepath.Join(root, "native")
 	sourceChild := filepath.Join(sourceDir, "logs")
 	require.NoError(t, fileutils.WriteFile(
 		env.TestFS, filepath.Join(sourceChild, "output.txt"), []byte("result"), fileperms.PrivateFile,
@@ -389,9 +417,10 @@ func TestCopyTMTNativeArtifactsPreservesReadOnlyDirectories(t *testing.T) {
 	require.NoError(t, env.TestFS.Chmod(sourceDir, readOnly))
 	env.TestFS = ownerWritableArtifactFS{FS: env.TestFS}
 
-	destination := "/artifacts/native"
-	require.NoError(t, copyTMTNativeArtifacts(env.Env, sourceDir, destination))
+	const workDir = "/artifacts"
+	require.NoError(t, finishRemoteTMTRun(env.Env, root, tmtRunSettings{WorkDir: workDir}))
 
+	destination := filepath.Join(workDir, "native")
 	retainedChild := filepath.Join(destination, "logs")
 	data, err := fileutils.ReadFile(env.TestFS, filepath.Join(retainedChild, "output.txt"))
 	require.NoError(t, err)
@@ -402,6 +431,9 @@ func TestCopyTMTNativeArtifactsPreservesReadOnlyDirectories(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(readOnly), info.Mode().Perm(), path)
 	}
+
+	_, err = env.TestFS.Stat(root)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestPrepareRemoteTMTRunDirDryRunDoesNotCreateHostDirectory(t *testing.T) {
