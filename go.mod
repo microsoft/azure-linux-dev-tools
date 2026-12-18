@@ -1,6 +1,6 @@
 module github.com/microsoft/azure-linux-dev-tools
 
-go 1.27.3
+go 1.26.0
 
 require (
 	dario.cat/mergo v1.0.2
@@ -115,7 +115,7 @@ require (
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/lufia/plan9stats v0.0.0-20260330125221-c963978e514e // indirect
 	github.com/magiconair/properties v1.19.0 // indirect
-	github.com/maruel/natural v1.3.1 // indirect
+	github.com/maruel/natural v1.3.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-localereader v0.0.1 // indirect
 	github.com/mattn/go-runewidth v0.0.27 // indirect
