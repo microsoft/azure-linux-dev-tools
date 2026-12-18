@@ -11,7 +11,7 @@ without enumerating every member.
 
 Each entry under `[tests.<name>]` describes one configuration of one
 runner. Framework-specific options live in a typed subtable
-(`pytest`, `lisa`, `tmt`). azldev validates the fields it consumes for local
+(`pytest`, `lisa`, `tmt`, `ado-pipeline`). azldev validates the fields it consumes for local
 execution; other framework-specific fields are passed through so frameworks
 can evolve independently.
 
@@ -28,11 +28,9 @@ can evolve independently.
 | Pytest | `pytest` | table | When `type = "pytest"` | pytest-specific configuration (see [Pytest fields](#pytest-fields)) |
 | ADO pipeline | `ado-pipeline` | table | No | Only for `type = "ado_pipeline"`: pipeline repository ref and/or commit (see [Azure DevOps pipeline tests](#azure-devops-pipeline-tests)) |
 
-Exactly one framework subtable must be present, and it must match `type`; the
-other two must be absent (the loader rejects a missing or mismatched subtable).
-An `ado_pipeline` test is the exception: it takes no `pytest`, `lisa`, or `tmt`
-subtable, only an optional `ado-pipeline` subtable (see
-[Azure DevOps pipeline tests](#azure-devops-pipeline-tests)).
+Only the subtable matching `type` may be present; the loader rejects a
+subtable for any other type. The `pytest`, `lisa`, and `tmt` subtables are
+required for their types, while `ado-pipeline` is optional.
 
 ### Azure DevOps Pipeline Tests
 
