@@ -183,11 +183,39 @@ func finishRemoteTMTRun(env *azldev.Env, root string, settings tmtRunSettings) e
 	// A failed transfer leaves the only complete copy in the scratch directory.
 	if err != nil || settings.KeepRunDir {
 		slog.Info("Keeping TMT run directory", "path", root)
-	} else if removeErr := env.FS().RemoveAll(root); removeErr != nil {
+	} else if removeErr := removeTMTScratch(env.FS(), root); removeErr != nil {
 		return fmt.Errorf("remove TMT run directory %#q:\n%w", root, removeErr)
 	}
 
 	return err
+}
+
+func removeTMTScratch(fs opctx.FS, root string) error {
+	if err := afero.Walk(fs, root, func(path string, info os.FileInfo, err error) error {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("inspect scratch path %#q:\n%w", path, err)
+		}
+
+		if info.IsDir() && info.Mode()&fileperms.PrivateDir != fileperms.PrivateDir {
+			if err := fs.Chmod(path, info.Mode()|fileperms.PrivateDir); err != nil {
+				return fmt.Errorf("make scratch directory %#q removable:\n%w", path, err)
+			}
+		}
+
+		return nil
+	}); err != nil {
+		return fmt.Errorf("prepare scratch tree for removal:\n%w", err)
+	}
+
+	if err := fs.RemoveAll(root); err != nil {
+		return fmt.Errorf("delete scratch tree:\n%w", err)
+	}
+
+	return nil
 }
 
 func copyTMTNativeArtifacts(env *azldev.Env, source string, destination string) error {
@@ -207,7 +235,7 @@ func copyTMTNativePath(env *azldev.Env, source string, destination string, info 
 	mode := info.Mode()
 	switch {
 	case mode.IsDir():
-		if err := env.FS().MkdirAll(destination, mode.Perm()); err != nil {
+		if err := env.FS().MkdirAll(destination, fileperms.PrivateDir); err != nil {
 			return fmt.Errorf("create directory %#q:\n%w", destination, err)
 		}
 
@@ -235,6 +263,10 @@ func copyTMTNativePath(env *azldev.Env, source string, destination string, info 
 			if err := copyTMTNativePath(env, childSource, childDestination, childInfo); err != nil {
 				return err
 			}
+		}
+
+		if err := env.FS().Chmod(destination, mode.Perm()); err != nil {
+			return fmt.Errorf("restore directory permissions for %#q:\n%w", destination, err)
 		}
 
 		return nil

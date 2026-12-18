@@ -34,6 +34,61 @@ type unreadableArtifactFS struct {
 	err     error
 }
 
+type ownerWritableArtifactFS struct{ opctx.FS }
+
+func (fs ownerWritableArtifactFS) Open(path string) (afero.File, error) {
+	info, err := fs.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if info.IsDir() && info.Mode()&fileperms.OwnerRead == 0 {
+		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+	}
+
+	return fs.FS.Open(path)
+}
+
+func (fs ownerWritableArtifactFS) OpenFile(path string, flags int, mode os.FileMode) (afero.File, error) {
+	if flags&os.O_CREATE != 0 {
+		dir, err := fs.Stat(filepath.Dir(path))
+		if err != nil {
+			return nil, err
+		}
+
+		if dir.Mode()&fileperms.OwnerWriteSearch != fileperms.OwnerWriteSearch {
+			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+		}
+	}
+
+	return fs.FS.OpenFile(path, flags, mode)
+}
+
+func (fs ownerWritableArtifactFS) RemoveAll(root string) error {
+	if err := afero.Walk(fs.FS, root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if !info.IsDir() {
+			dir, err := fs.Stat(filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+
+			if dir.Mode()&fileperms.OwnerWriteSearch != fileperms.OwnerWriteSearch {
+				return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission}
+			}
+		}
+
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	return fs.FS.RemoveAll(root)
+}
+
 func (fs unreadableArtifactFS) Open(path string) (afero.File, error) {
 	if path == fs.blocked {
 		return nil, &os.PathError{Op: "open", Path: path, Err: fs.err}
@@ -356,6 +411,40 @@ func TestFailedCopyPreservesNativeArtifacts(t *testing.T) {
 	data, err := fileutils.ReadFile(original, report)
 	require.NoError(t, err)
 	assert.Equal(t, "results", string(data))
+}
+
+func TestFinishRemoteTMTRunPreservesReadOnlyArtifactsAndRemovesScratch(t *testing.T) {
+	env := testutils.NewTestEnv(t)
+	root, err := prepareRemoteTMTRunDir(env.Env)
+	require.NoError(t, err)
+	require.NoError(t, env.TestFS.Mkdir(filepath.Join(root, tmtRunTempDir, "empty"), fileperms.None))
+
+	sourceDir := filepath.Join(root, "native")
+	sourceChild := filepath.Join(sourceDir, "logs")
+	require.NoError(t, fileutils.WriteFile(
+		env.TestFS, filepath.Join(sourceChild, "output.txt"), []byte("result"), fileperms.PrivateFile,
+	))
+	require.NoError(t, env.TestFS.Chmod(sourceChild, fileperms.ReadOnlyDir))
+	require.NoError(t, env.TestFS.Chmod(sourceDir, fileperms.ReadOnlyDir))
+	env.TestFS = ownerWritableArtifactFS{FS: env.TestFS}
+
+	const workDir = "/artifacts"
+	require.NoError(t, finishRemoteTMTRun(env.Env, root, tmtRunSettings{WorkDir: workDir}))
+
+	destination := filepath.Join(workDir, "native")
+	retainedChild := filepath.Join(destination, "logs")
+	data, err := fileutils.ReadFile(env.TestFS, filepath.Join(retainedChild, "output.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "result", string(data))
+
+	for _, path := range []string{destination, retainedChild} {
+		info, err := env.TestFS.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, fileperms.ReadOnlyDir, info.Mode().Perm(), path)
+	}
+
+	_, err = env.TestFS.Stat(root)
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestPrepareRemoteTMTRunDirDryRunDoesNotCreateHostDirectory(t *testing.T) {
