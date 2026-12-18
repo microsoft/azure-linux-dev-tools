@@ -6,6 +6,7 @@ package component
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/tmt"
@@ -41,6 +42,8 @@ PROVISIONER MODES:
                        image. Most flexible; guest is isolated. Requires --image-path.
                        Requires an explicit plan (tmt.plan or --plan): hardware
                        constraints are resolved per-plan.
+                       Uses the plan's non-root SSH user, or azureuser if omitted
+                       or root. Override with --user; passwordless sudo is required.
   - local: Runs tests directly on this machine. Host must be Azure Linux 4.
            Useful for quick testing; modifies host state.
   - connect: Runs tests on an existing SSH guest; no VM lifecycle or image.
@@ -48,9 +51,10 @@ PROVISIONER MODES:
              Use a non-root account with passwordless sudo. Preparation and
              tests modify the guest. Candidate RPMs are optional.
              Caller TMT_SSH_* environment settings are inherited unchanged.
-             TMT copies the absolute work path to the same path on the guest
-             as the SSH user. That user must be able to create/write it;
-             normally use --work-dir /var/tmp/azldev-connect.
+
+WORK DIRECTORY (virtual and connect):
+  --work-dir is host-only. TMT mirrors a short, private run path under
+  /var/tmp on the guest, so the SSH user need not recreate the host checkout.
 
 PLAN SELECTION:
   By default tmt discovers and runs every enabled plan it finds in the test
@@ -73,12 +77,18 @@ AZURE LINUX 4 PREREQUISITES:
   supplied candidate RPMs and execute the plan, so it modifies the host.
 
 azldev creates or reuses an isolated Python environment under --work-dir and
-installs TMT with virtual-provisioner support there. python3 must be available
-on the host; git is required for azldev's own catalog clone unless
+installs TMT with virtual-provisioner support there. If --work-dir is omitted,
+the project work directory's 'tmt' subdirectory is used, or the current
+directory when the project has no work directory configured. python3 must be
+available on the host; git is required for azldev's own catalog clone unless
 '--source-dir' is used, though the selected plan's 'discover' step may still
 invoke git itself regardless of '--source-dir'.
 
-Reports and logs stay under --work-dir. Use -O json for artifact paths and TMT exit codes, including on failure.`
+Reports and logs stay under --work-dir. Virtual and connect TMT runs use a
+separate, short, private host scratch directory under /var/tmp and copy native
+artifacts into the retained results. The host scratch is removed after each
+run; --keep-run-dir preserves only that scratch for debugging. Use -O json for
+artifact paths and TMT exit codes, including on failure.`
 
 // NewComponentTestCmd constructs the 'component test' command.
 func NewComponentTestCmd() *cobra.Command {
@@ -103,14 +113,23 @@ func NewComponentTestCmd() *cobra.Command {
   # Run on an existing disposable SSH guest
   azldev component test buildah --provision connect \
     --guest 127.0.0.1 --port 22429 --user tester --key ./test-key \
-    --source-dir ./test-tree --work-dir /var/tmp/azldev-connect -O json`,
+    --source-dir ./test-tree -O json`,
 		Args: cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			if options.Provision != tmt.ProvisionConnect {
-				for _, flag := range []string{"guest", "port", "user", "key"} {
+				for _, flag := range []string{"guest", "port", "key"} {
 					if cmd.Flags().Changed(flag) {
 						return fmt.Errorf("'--%s' requires '--provision connect'", flag)
 					}
+				}
+
+				if cmd.Flags().Changed("user") && options.Provision != tmt.ProvisionVirtual {
+					return errors.New("'--user' requires '--provision virtual' or '--provision connect'")
+				}
+
+				if cmd.Flags().Changed("user") &&
+					(strings.TrimSpace(options.Connection.User) == "" || options.Connection.User == "root") {
+					return errors.New("'--user' must name a non-root account with '--provision virtual'")
 				}
 			} else if cmd.Flags().Changed("image-path") {
 				return errors.New("'--image-path' cannot be used with '--provision connect'")
@@ -144,14 +163,17 @@ func registerComponentTestFlags(cmd *cobra.Command, options *tmt.Options) {
 		"TMT source category to run: 'dist-git' or 'external' (optional unless both are mapped)")
 	cmd.Flags().StringVar(
 		&options.WorkDir, "work-dir", "", "Parent for the reusable TMT venv and fresh retained test artifacts "+
-			"(default: current directory)",
+			"(default: '<project-work-dir>/tmt', or the current directory when no project work dir is configured)",
 	)
 	_ = cmd.MarkFlagDirname("work-dir")
+	cmd.Flags().BoolVar(&options.KeepRunDir, "keep-run-dir", false,
+		"Keep the private host scratch directory for virtual/connect debugging after copying artifacts")
 	cmd.Flags().StringVar(&options.Provision, "provision", tmt.ProvisionVirtual,
 		"TMT provisioner: 'virtual' (default) uses QEMU; 'local' uses this Azure Linux 4 host; 'connect' uses SSH")
 	cmd.Flags().StringVar(&options.Connection.Guest, "guest", "", "SSH guest hostname or address (required for connect)")
 	cmd.Flags().IntVar(&options.Connection.Port, "port", tmt.DefaultSSHPort, "SSH port (connect only; 1..65535)")
-	cmd.Flags().StringVar(&options.Connection.User, "user", "", "SSH user with passwordless sudo (required for connect)")
+	cmd.Flags().StringVar(&options.Connection.User, "user", "",
+		"SSH user with passwordless sudo (required for connect; virtual defaults to the plan's non-root user or azureuser)")
 	cmd.Flags().StringVar(&options.Connection.Key, "key", "",
 		"SSH private key file, relative to the project (required for connect)")
 	_ = cmd.MarkFlagFilename("key")

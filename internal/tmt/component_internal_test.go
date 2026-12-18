@@ -5,6 +5,7 @@ package tmt
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/testutils"
@@ -100,6 +102,146 @@ func TestTMTInstallRequirementUsesProvisionerExtra(t *testing.T) {
 	assert.Equal(t, "tmt[report-junit]", tmtInstallRequirement(tmtProvisionLocal))
 	assert.Equal(t, "tmt[provision-virtual,report-junit]", tmtInstallRequirement(ProvisionVirtual))
 	assert.Equal(t, "tmt[report-junit]", tmtInstallRequirement(ProvisionConnect))
+}
+
+func TestInstallTMTInheritsPipConfiguration(t *testing.T) {
+	for name, index := range map[string]string{"pip.conf": "", "override": "https://packages.example.test/simple/"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("PIP_CONFIG_FILE", "/custom/pip.conf")
+			t.Setenv("PIP_INDEX_URL", index)
+			t.Setenv("PIP_EXTRA_INDEX_URL", "https://extra.example.test/simple/")
+			testEnv := testutils.NewTestEnv(t)
+
+			var pip *exec.Cmd
+
+			testEnv.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
+				pip = cmd
+
+				return nil
+			}
+
+			err := installTMT(testEnv.Env, "", "/venv/bin/python3", "/requirements.txt", "tmt")
+
+			require.NoError(t, err)
+			require.NotNil(t, pip)
+			assert.Equal(t, []string{
+				"/venv/bin/python3", "-m", "pip", "install", "--quiet",
+				"--constraint", "/requirements.txt", "tmt",
+			}, pip.Args)
+
+			inherited := pip.Environ()
+			assert.Contains(t, inherited, "PIP_CONFIG_FILE=/custom/pip.conf")
+			assert.Contains(t, inherited, "PIP_INDEX_URL="+index)
+			assert.Contains(t, inherited, "PIP_EXTRA_INDEX_URL=https://extra.example.test/simple/")
+		})
+	}
+}
+
+func TestRetryableTMTPipDiagnostics(t *testing.T) {
+	for _, diagnostic := range []string{
+		"ERROR: HTTP error 404 while getting package",
+		"ERROR: 500 Server Error",
+		"ERROR: 503 response",
+		"ERROR: Too many 503 error responses",
+		"ERROR: No matching distribution found for tmt",
+	} {
+		assert.True(t, retryableTMTPipDiagnostics(diagnostic), diagnostic)
+	}
+
+	assert.False(t, retryableTMTPipDiagnostics("ERROR: invalid requirement"))
+	assert.False(t, retryableTMTPipDiagnostics("ERROR: invalid requirement: example==1.404.0"))
+}
+
+func TestInstallTMTRetriesTransientFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		testEnv := testutils.NewTestEnv(t)
+		testEnv.Env.SetNetworkRetries(3)
+
+		attempts := 0
+		testEnv.CmdFactory.RunHandler = func(command *exec.Cmd) error {
+			attempts++
+			if attempts == 1 {
+				_, err := command.Stderr.Write([]byte("ERROR: 503 Service Unavailable"))
+				require.NoError(t, err)
+
+				return errors.New("pip failed")
+			}
+
+			return nil
+		}
+
+		err := installTMT(testEnv.Env, "", "/venv/bin/python3", "/requirements.txt", "tmt")
+
+		require.NoError(t, err)
+		assert.Equal(t, 2, attempts)
+	})
+}
+
+func TestInstallTMTStopsAtRetryLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		testEnv := testutils.NewTestEnv(t)
+		testEnv.Env.SetNetworkRetries(2)
+
+		attempts := 0
+		testEnv.CmdFactory.RunHandler = func(command *exec.Cmd) error {
+			attempts++
+			_, err := command.Stderr.Write([]byte("ERROR: HTTP 404 Not Found"))
+			require.NoError(t, err)
+
+			return errors.New("pip failed")
+		}
+
+		err := installTMT(testEnv.Env, "", "/venv/bin/python3", "/requirements.txt", "tmt")
+
+		require.Error(t, err)
+		require.ErrorContains(t, err, "operation failed after 2 attempt(s)")
+		assert.Equal(t, 2, attempts)
+	})
+}
+
+func TestInstallTMTDoesNotRetryOtherFailures(t *testing.T) {
+	testEnv := testutils.NewTestEnv(t)
+	testEnv.Env.SetNetworkRetries(3)
+
+	attempts := 0
+	testEnv.CmdFactory.RunHandler = func(command *exec.Cmd) error {
+		attempts++
+		_, err := command.Stderr.Write([]byte("ERROR: invalid requirement: tmt["))
+		require.NoError(t, err)
+
+		return errors.New("pip failed")
+	}
+
+	err := installTMT(testEnv.Env, "", "/venv/bin/python3", "/requirements.txt", "tmt")
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "pip failed")
+	assert.Equal(t, 1, attempts)
+}
+
+func TestInstallTMTCancellationStopsRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		testEnv := testutils.NewTestEnv(t)
+		testEnv.Env.SetNetworkRetries(3)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		env := testEnv.Env.WithContext(ctx)
+
+		attempts := 0
+		testEnv.CmdFactory.RunHandler = func(command *exec.Cmd) error {
+			attempts++
+			_, err := command.Stderr.Write([]byte("ERROR: 503 Service Unavailable"))
+			require.NoError(t, err)
+			cancel()
+
+			return errors.New("pip failed")
+		}
+
+		err := installTMT(env, "", "/venv/bin/python3", "/requirements.txt", "tmt")
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, attempts)
+	})
 }
 
 func TestSelectTMTTests(t *testing.T) {
@@ -214,7 +356,7 @@ func TestFlattenHardwareConstraintsRejectsBooleanGroups(t *testing.T) {
 	require.ErrorContains(t, err, "cannot be safely overridden")
 }
 
-func TestResolvedPlanHardwareArgsDryRunSkipsPlanExport(t *testing.T) {
+func TestExportedPlanProvisionDryRunSkipsPlanExport(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 	dryRunOptions := azldev.NewEnvOptions()
 	dryRunOptions.ProjectDir = testProjectDir
@@ -231,13 +373,13 @@ func TestResolvedPlanHardwareArgsDryRunSkipsPlanExport(t *testing.T) {
 		return "", errors.New("plan export must not run during dry-run")
 	}
 
-	args, err := resolvedPlanHardwareArgs(
+	provision, err := exportedPlanProvision(
 		dryRunEnv, "/work/repo", "/work/tmt", "/plans/smoke", "",
 	)
 
 	require.NoError(t, err)
 	assert.False(t, called)
-	assert.Equal(t, []string{"boot.method = uefi"}, args)
+	assert.Empty(t, provision)
 }
 
 func TestAbsoluteProjectPath(t *testing.T) {
@@ -301,11 +443,31 @@ func TestAbsoluteRegularFilesExpandsGlobsInSortedOrder(t *testing.T) {
 	assert.Equal(t, []string{"/project/out/a-first.rpm", "/project/out/z-last.rpm"}, paths)
 }
 
-func TestComponentTMTWorkDirDefaultsToCurrentDirectory(t *testing.T) {
+func TestComponentTMTWorkDirDefaultsToProjectWorkDir(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 	require.NoError(t, testEnv.TestOSEnv.Chdir("/artifacts"))
 
 	workDir, err := componentTMTWorkDir(testEnv.Env, "")
+
+	require.NoError(t, err)
+	assert.Equal(t, "/work/tmt", workDir)
+}
+
+func TestComponentTMTWorkDirFallsBackToCurrentDirectory(t *testing.T) {
+	testEnv := testutils.NewTestEnv(t)
+	require.NoError(t, testEnv.TestOSEnv.Chdir("/artifacts"))
+
+	config := *testEnv.Config
+	config.Project.WorkDir = ""
+	options := azldev.NewEnvOptions()
+	options.ProjectDir = testProjectDir
+	options.Config = &config
+	options.DryRunnable = testEnv.DryRunnable
+	options.EventListener = testEnv.EventListener
+	options.Interfaces = testEnv.TestInterfaces
+	env := azldev.NewEnv(t.Context(), options)
+
+	workDir, err := componentTMTWorkDir(env, "")
 
 	require.NoError(t, err)
 	assert.Equal(t, "/artifacts", workDir)
@@ -945,7 +1107,8 @@ func TestComponentTMTArgsPreservesNativePlanSteps(t *testing.T) {
 		"/work/tmt",
 		tmtRunSettings{
 			Provision: ProvisionVirtual, ImagePath: "/path/to/image.qcow2",
-			RPMs: []string{"/rpms/component.rpm", "/rpms/component-tests.rpm"},
+			Connection: ConnectionOptions{User: "azureuser"},
+			RPMs:       []string{"/rpms/component.rpm", "/rpms/component-tests.rpm"},
 		},
 		[]string{"memory >= 4 GB", "boot.method = uefi"},
 	)
@@ -953,7 +1116,7 @@ func TestComponentTMTArgsPreservesNativePlanSteps(t *testing.T) {
 	assert.Equal(t, []string{
 		"run", "--all", "--keep", "--id", "/work/tmt", "--workdir-root", "/work/workdir-root",
 		"plan", "--name", "^/plans/smoke$",
-		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2",
+		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2", "--user", "azureuser",
 		"--hardware", "memory >= 4 GB", "--hardware", "boot.method = uefi",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
@@ -971,7 +1134,8 @@ func TestComponentTMTArgsVirtualProvisioner(t *testing.T) {
 		"/work/tmt",
 		tmtRunSettings{
 			Provision: ProvisionVirtual, ImagePath: "/path/to/image.qcow2",
-			RPMs: []string{"/rpms/component.rpm"},
+			Connection: ConnectionOptions{User: "tester"},
+			RPMs:       []string{"/rpms/component.rpm"},
 		},
 		[]string{"boot.method = uefi"},
 	)
@@ -979,7 +1143,7 @@ func TestComponentTMTArgsVirtualProvisioner(t *testing.T) {
 	assert.Equal(t, []string{
 		"run", "--all", "--keep", "--id", "/work/tmt", "--workdir-root", "/work/workdir-root",
 		"plan", "--name", "^/plans/smoke$",
-		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2",
+		"provision", "--how", "virtual", "--become", "--image", "/path/to/image.qcow2", "--user", "tester",
 		"--hardware", "boot.method = uefi",
 		"prepare", "--insert", "--how", "install", "--name", tmtCandidateRPMPrepareStepName,
 		"--package", "/rpms/component.rpm",
@@ -1085,7 +1249,7 @@ func TestComponentTMTArgsAnchorsPlanName(t *testing.T) {
 	assert.NotContains(t, args, "/plans/tests")
 }
 
-func TestExportedPlanHardwareRequestsOnlyTheNamedPlan(t *testing.T) {
+func TestExportedPlanProvisionRequestsOnlyTheNamedPlan(t *testing.T) {
 	testEnv := testutils.NewTestEnv(t)
 
 	var exportArgs []string
@@ -1100,11 +1264,57 @@ func TestExportedPlanHardwareRequestsOnlyTheNamedPlan(t *testing.T) {
 		]`, nil
 	}
 
-	hardware, err := exportedPlanHardware(testEnv.Env, "/work/repo", "/work/tmt/venv/bin/tmt", "/plans/tests", "")
+	provision, err := exportedPlanProvision(testEnv.Env, "/work/repo", "/work/tmt/venv/bin/tmt", "/plans/tests", "")
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"plan", "export", "^/plans/tests$", "--how", "json"}, exportArgs)
-	assert.Equal(t, map[string]any{"memory": ">= 4 GB"}, hardware)
+	assert.Equal(t, map[string]any{"memory": ">= 4 GB"}, provision["hardware"])
+}
+
+func TestVirtualGuestUser(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		plan     string
+		override string
+		want     string
+	}{
+		{name: "missing user", plan: `[{"name":"/plans/smoke","provision":[{}]}]`, want: "azureuser"},
+		{name: "root default", plan: `[{"name":"/plans/smoke","provision":[{"user":"root"}]}]`, want: "azureuser"},
+		{name: "plan user", plan: `[{"name":"/plans/smoke","provision":[{"user":"tester"}]}]`, want: "tester"},
+		{
+			name: "explicit override", plan: `[{"name":"/plans/smoke","provision":[{"user":"tester"}]}]`,
+			override: "custom", want: "custom",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			testEnv := testutils.NewTestEnv(t)
+			require.NoError(t, fileutils.WriteFile(
+				testEnv.TestFS, "/source/.fmf/version", []byte("1\n"), fileperms.PrivateFile,
+			))
+			testEnv.CmdFactory.RunAndGetOutputHandler = func(*exec.Cmd) (string, error) {
+				return test.plan, nil
+			}
+			mapping := projectconfig.ResolvedTest{
+				Name: "smoke", Definition: projectconfig.TestDefinition{
+					Type: "tmt", Tmt: map[string]any{"plan": "/plans/smoke"},
+				},
+			}
+
+			err := runOneTMTTest(testEnv.Env, mapping, tmtRunSettings{
+				WorkDir: "/project/work", TMTProgramPath: "/venv/bin/tmt",
+				Provision: ProvisionVirtual, SourceDir: "/source",
+				Connection: ConnectionOptions{User: test.override},
+			}, &azldev.TestRunResult{})
+
+			require.NoError(t, err)
+
+			command := testEnv.CommandsExecuted[len(testEnv.CommandsExecuted)-1]
+			userIndex := slices.Index(command, "--user")
+			require.GreaterOrEqual(t, userIndex, 0)
+			assert.Equal(t, test.want, command[userIndex+1])
+			assert.Contains(t, command, "--become")
+		})
+	}
 }
 
 func TestOverrideTMTPlanCopiesRatherThanMutatesSharedMap(t *testing.T) {
@@ -1176,11 +1386,25 @@ func TestTMTCommandEnv(t *testing.T) {
 				osEnv.SetEnv("TMT_PLUGINS", testCase.pluginsSet)
 			}
 
-			vars := tmtCommandEnv(testEnv.Env, testCase.pluginDir, testCase.provision)
+			vars := tmtCommandEnv(testEnv.Env, testCase.pluginDir, testCase.provision, "")
 
 			assert.Equal(t, testCase.expected, vars)
 		})
 	}
+}
+
+func TestTMTCommandEnvRemoteRunRoot(t *testing.T) {
+	const runRoot = "/var/tmp/azldev-tmt-123456"
+
+	testEnv := testutils.NewTestEnv(t)
+
+	connectVars := tmtCommandEnv(testEnv.Env, "/plugins", ProvisionConnect, runRoot)
+	assert.Contains(t, connectVars, "TMPDIR="+filepath.Join(runRoot, tmtRunTempDir))
+	assert.Contains(t, connectVars, "AZLDEV_TMT_CONNECT_RUN_ROOT="+runRoot)
+
+	virtualVars := tmtCommandEnv(testEnv.Env, "/plugins", ProvisionVirtual, runRoot)
+	assert.Contains(t, virtualVars, "TMPDIR="+filepath.Join(runRoot, tmtRunTempDir))
+	assert.Contains(t, virtualVars, "AZLDEV_TMT_CONNECT_RUN_ROOT=")
 }
 
 func TestPrepareTMTTestDirSSHPlugins(t *testing.T) {
@@ -1199,6 +1423,10 @@ func TestPrepareTMTTestDirSSHPlugins(t *testing.T) {
 			plugin, err := fileutils.ReadFile(env.TestFS, filepath.Join(dir, "azldev_ssh.py"))
 			require.NoError(t, err)
 			assert.Contains(t, string(plugin), "GuestSsh.pull = _azldev_pull")
+			assert.Contains(t, string(plugin), "GuestSsh.stop = _azldev_stop")
+			assert.Contains(t, string(plugin), `sudo -n rm -rf --one-file-system --`)
+			assert.Contains(t, string(plugin), "/var/tmp/azldev-tmt-[0-9]+")
+			assert.Contains(t, string(plugin), "cleanup_error")
 			assert.NotContains(t, string(plugin), "testcloud")
 
 			_, err = env.TestFS.Stat(filepath.Join(dir, "azldev_testcloud.py"))

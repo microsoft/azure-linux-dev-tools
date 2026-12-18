@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
@@ -27,6 +29,15 @@ import (
 const (
 	tmtJUnitPhase    = "azldev-junit"
 	tmtPipeWaitDelay = 2 * time.Second
+	tmtTearDownDelay = 30 * time.Second
+	tmtHostRunRoot   = "/var/tmp"
+	tmtHostRunPrefix = "azldev-tmt-"
+	tmtRunTempDir    = "tmp"
+	tmtHostSentinel  = ".azldev-tmt-host"
+)
+
+var tmtHostRunDirPattern = regexp.MustCompile(
+	`^` + regexp.QuoteMeta(tmtHostRunRoot) + `/` + regexp.QuoteMeta(tmtHostRunPrefix) + `[0-9]+$`,
 )
 
 func executeComponentTMTTests(
@@ -83,6 +94,161 @@ func executeComponentTMTTests(
 	}
 
 	return results, nil
+}
+
+func prepareRemoteTMTRunDir(env *azldev.Env) (string, error) {
+	if env.DryRun() {
+		return filepath.Join(tmtHostRunRoot, tmtHostRunPrefix+"<dry-run>"), nil
+	}
+
+	if err := env.FS().MkdirAll(tmtHostRunRoot, fileperms.PublicDir); err != nil {
+		return "", fmt.Errorf("create TMT host run root %#q:\n%w", tmtHostRunRoot, err)
+	}
+
+	runDir, err := fileutils.MkdirTemp(env.FS(), tmtHostRunRoot, tmtHostRunPrefix)
+	if err != nil {
+		return "", fmt.Errorf("create TMT host run directory:\n%w", err)
+	}
+
+	prepareErr := validateRemoteTMTRunDir(runDir)
+	if prepareErr == nil {
+		prepareErr = env.FS().Chmod(runDir, fileperms.PrivateDir)
+	}
+
+	if prepareErr == nil {
+		prepareErr = env.FS().Mkdir(filepath.Join(runDir, tmtRunTempDir), fileperms.PrivateDir)
+	}
+
+	if prepareErr == nil {
+		prepareErr = fileutils.WriteFile(
+			env.FS(), filepath.Join(runDir, tmtHostSentinel), []byte("host\n"), fileperms.PrivateFile,
+		)
+	}
+
+	if prepareErr != nil {
+		return "", errors.Join(
+			fmt.Errorf("prepare private TMT host run directory %#q:\n%w", runDir, prepareErr),
+			env.FS().RemoveAll(runDir),
+		)
+	}
+
+	return runDir, nil
+}
+
+func validateRemoteTMTRunDir(runDir string) error {
+	if filepath.Clean(runDir) != runDir || !tmtHostRunDirPattern.MatchString(runDir) {
+		return fmt.Errorf("invalid generated TMT run directory %#q", runDir)
+	}
+
+	return nil
+}
+
+func configureRemoteTMTCommand(
+	command *exec.Cmd,
+	signalProcessGroup func(int, syscall.Signal) error,
+) {
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.WaitDelay = tmtTearDownDelay
+
+	var (
+		once      sync.Once
+		signalErr error
+	)
+
+	command.Cancel = func() error {
+		once.Do(func() {
+			signalErr = signalProcessGroup(-command.Process.Pid, syscall.SIGTERM)
+			if errors.Is(signalErr, syscall.ESRCH) {
+				signalErr = os.ErrProcessDone
+			}
+		})
+
+		return signalErr
+	}
+}
+
+func finishRemoteTMTRun(env *azldev.Env, root string, settings tmtRunSettings) error {
+	if env.DryRun() {
+		return nil
+	}
+
+	source := filepath.Join(root, "native")
+	destination := filepath.Join(settings.WorkDir, "native")
+
+	err := copyTMTNativeArtifacts(env, source, destination)
+	if err != nil {
+		err = fmt.Errorf("copy TMT artifacts from %#q to %#q:\n%w", source, destination, err)
+	}
+
+	// A failed transfer leaves the only complete copy in the scratch directory.
+	if err != nil || settings.KeepRunDir {
+		slog.Info("Keeping TMT run directory", "path", root)
+	} else if removeErr := env.FS().RemoveAll(root); removeErr != nil {
+		return fmt.Errorf("remove TMT run directory %#q:\n%w", root, removeErr)
+	}
+
+	return err
+}
+
+func copyTMTNativeArtifacts(env *azldev.Env, source string, destination string) error {
+	info, err := lstatIfPossible(env.FS(), source)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("inspect source %#q:\n%w", source, err)
+	}
+
+	return copyTMTNativePath(env, source, destination, info)
+}
+
+func copyTMTNativePath(env *azldev.Env, source string, destination string, info os.FileInfo) error {
+	mode := info.Mode()
+	switch {
+	case mode.IsDir():
+		if err := env.FS().MkdirAll(destination, mode.Perm()); err != nil {
+			return fmt.Errorf("create directory %#q:\n%w", destination, err)
+		}
+
+		dir, err := env.FS().Open(source)
+		if err != nil {
+			return fmt.Errorf("open directory %#q:\n%w", source, err)
+		}
+
+		entries, readErr := dir.Readdir(-1)
+
+		closeErr := dir.Close()
+		if err := errors.Join(readErr, closeErr); err != nil {
+			return fmt.Errorf("read directory %#q:\n%w", source, err)
+		}
+
+		for _, entry := range entries {
+			childSource := filepath.Join(source, entry.Name())
+
+			childInfo, err := lstatIfPossible(env.FS(), childSource)
+			if err != nil {
+				return fmt.Errorf("inspect path %#q:\n%w", childSource, err)
+			}
+
+			childDestination := filepath.Join(destination, entry.Name())
+			if err := copyTMTNativePath(env, childSource, childDestination, childInfo); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	case mode.IsRegular():
+		if err := fileutils.CopyFile(env, env.FS(), source, destination, fileutils.CopyFileOptions{
+			PreserveFileMode: true,
+		}); err != nil {
+			return fmt.Errorf("copy file %#q to %#q:\n%w", source, destination, err)
+		}
+
+		return nil
+	default:
+		return nil
+	}
 }
 
 func collectTMTJUnit(fs opctx.FS, root string, native string) []string {
@@ -203,7 +369,11 @@ func runCapturedTMTCommand(
 	}
 
 	// Descendants may retain the pipes after cancellation kills their parent.
-	command.WaitDelay = tmtPipeWaitDelay
+	// Remote TMT commands install a longer delay before this function is called.
+	if command.WaitDelay == 0 {
+		command.WaitDelay = tmtPipeWaitDelay
+	}
+
 	transcript := io.Discard
 
 	if logPath != "" {
@@ -235,7 +405,12 @@ func runCapturedTMTCommand(
 		stdout = os.Stderr
 	}
 
-	command.Stderr = io.MultiWriter(log, os.Stderr)
+	stderrWriters := []io.Writer{log, os.Stderr}
+	if command.Stderr != nil {
+		stderrWriters = append(stderrWriters, command.Stderr)
+	}
+
+	command.Stderr = io.MultiWriter(stderrWriters...)
 	if !captureOutput {
 		command.Stdout = io.MultiWriter(log, stdout)
 	}

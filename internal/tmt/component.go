@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
@@ -26,6 +28,7 @@ import (
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 	"github.com/microsoft/azure-linux-dev-tools/internal/utils/prereqs"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/retry"
 )
 
 // Options holds options for running component TMT tests.
@@ -37,6 +40,7 @@ type Options struct {
 	WorkDir    string
 	Provision  string
 	Connection ConnectionOptions
+	KeepRunDir bool
 	// SourceDir points tmt straight at a local fmf tree instead of cloning the
 	// catalog 'source' — any directory with an fmf root works, whether produced
 	// by 'azldev component render' (with render.skip-file-filter=true) or
@@ -95,8 +99,9 @@ type tmtRunSettings struct {
 	Connection     ConnectionOptions
 	// SourceDir, when set, runs tmt straight from this local fmf tree instead of
 	// cloning the catalog 'source' (see Options.SourceDir).
-	SourceDir string
-	SetupLog  string
+	SourceDir  string
+	SetupLog   string
+	KeepRunDir bool
 }
 
 const (
@@ -112,6 +117,8 @@ const (
 const (
 	tmtCandidateRPMPrepareStepName = "azldev-candidate-rpms"
 	tmtRequirementsFileName        = "requirements.txt"
+	tmtPipRetryInitialDelay        = 10 * time.Second
+	tmtDefaultGuestUser            = "azureuser"
 )
 
 //go:embed requirements.txt
@@ -123,6 +130,16 @@ import tmt.steps.provision.testcloud as testcloud
 from tmt.utils import ProvisionError
 
 testcloud.TESTCLOUD_WORKAROUNDS.extend(%s)
+
+# azldev uses non-root SSH keys, not testcloud's generated guest password.
+for option, value in (("ssh_pwauth", "false"), ("disable_root", "true")):
+	testcloud.USER_DATA, count = re.subn(
+		rf"(?m)^{option}: (?:true|false)$",
+		f"{option}: {value}",
+		testcloud.USER_DATA,
+	)
+	if count != 1:
+		raise ProvisionError(f"Cannot enforce key-only non-root SSH in testcloud user data: {option}.")
 
 # This per-guest hook runs after the instance is configured but before its
 # cloud-init seed is written. Do not put session-only rules in the global
@@ -182,8 +199,12 @@ def _azldev_prepare_ssh_key(self, *args, **kwargs):
 testcloud.GuestTestcloud.prepare_ssh_key = _azldev_prepare_ssh_key
 `
 
-const sshPullPlugin = `from tmt.guest import GuestSsh
-from tmt.utils import Command
+const sshPullPlugin = `import os
+import re
+import shlex
+
+from tmt.guest import GuestSsh
+from tmt.utils import Command, GeneralError, ShellScript
 
 # TMT pulls each finish task's data over the unprivileged SSH connection
 # immediately after that task finishes. An appended finish task is therefore
@@ -198,6 +219,49 @@ def _azldev_pull(self, source=None, destination=None, options=None):
 	return _azldev_original_pull(self, source=source, destination=destination, options=options)
 
 GuestSsh.pull = _azldev_pull
+
+_azldev_connect_run_root = os.environ.get("AZLDEV_TMT_CONNECT_RUN_ROOT")
+if _azldev_connect_run_root and re.fullmatch(
+	r"/var/tmp/azldev-tmt-[0-9]+", _azldev_connect_run_root
+) is None:
+	raise GeneralError(
+		f"Invalid AZLDEV_TMT_CONNECT_RUN_ROOT '{_azldev_connect_run_root}'."
+	)
+
+_azldev_original_stop = GuestSsh.stop
+
+def _azldev_stop(self, logger):
+	# This hook runs from tmt's cleanup step, after the final finish and report
+	# pulls. The host-only sentinel prevents deletion if connect points back to
+	# the host or otherwise sees the same directory.
+	cleanup_error = None
+	if _azldev_connect_run_root and not self.is_dry_run:
+		root = shlex.quote(_azldev_connect_run_root)
+		sentinel = shlex.quote(f"{_azldev_connect_run_root}/.azldev-tmt-host")
+		try:
+			self.execute(
+				ShellScript(
+					f"if test -e {sentinel} || test -L {sentinel}; then exit 0; fi\n"
+					f"sudo -n rm -rf --one-file-system -- {root}"
+				),
+				silent=True,
+			)
+		except BaseException as error:
+			cleanup_error = error
+
+	try:
+		_azldev_original_stop(self, logger)
+	except BaseException as stop_error:
+		if cleanup_error is not None:
+			raise GeneralError(
+				f"Remote cleanup failed ({cleanup_error}); original SSH teardown also failed."
+			) from stop_error
+		raise
+
+	if cleanup_error is not None:
+		raise cleanup_error
+
+GuestSsh.stop = _azldev_stop
 `
 
 // RunComponentTests runs the component's selected TMT tests with retained artifacts.
@@ -272,6 +336,7 @@ func RunComponentTests(
 		Provision:  options.Provision,
 		SourceDir:  sourceDir,
 		Connection: connection,
+		KeepRunDir: options.KeepRunDir,
 	}
 
 	return executeComponentTMTTests(env, options.WorkDir, resolved, settings)
@@ -304,16 +369,7 @@ func resolveConnection(env *azldev.Env, options *Options) (ConnectionOptions, er
 
 func validateConnectionOptions(options *Options) error {
 	if options.Provision != ProvisionConnect {
-		if options.Connection.Guest != "" || options.Connection.User != "" || options.Connection.Key != "" ||
-			(options.Connection.Port != 0 && options.Connection.Port != DefaultSSHPort) {
-			return errors.New("'--guest', '--port', '--user', and '--key' require '--provision connect'")
-		}
-
-		if len(options.RPMPaths) == 0 {
-			return errors.New("'--rpm' is required with '--provision virtual' or '--provision local'")
-		}
-
-		return nil
+		return validateNonConnectOptions(options)
 	}
 
 	for _, field := range []struct{ name, value string }{
@@ -326,6 +382,28 @@ func validateConnectionOptions(options *Options) error {
 
 	if options.Connection.Port < 1 || options.Connection.Port > 65535 {
 		return errors.New("'--port' must be between 1 and 65535")
+	}
+
+	return nil
+}
+
+func validateNonConnectOptions(options *Options) error {
+	if options.Connection.Guest != "" || options.Connection.Key != "" ||
+		(options.Connection.Port != 0 && options.Connection.Port != DefaultSSHPort) {
+		return errors.New("'--guest', '--port', and '--key' require '--provision connect'")
+	}
+
+	if options.Connection.User != "" && options.Provision != ProvisionVirtual {
+		return errors.New("'--user' requires '--provision virtual' or '--provision connect'")
+	}
+
+	if options.Connection.User != "" &&
+		(strings.TrimSpace(options.Connection.User) == "" || options.Connection.User == "root") {
+		return errors.New("'--user' must name a non-root account with '--provision virtual'")
+	}
+
+	if len(options.RPMPaths) == 0 {
+		return errors.New("'--rpm' is required with '--provision virtual' or '--provision local'")
 	}
 
 	return nil
@@ -662,14 +740,64 @@ func ensureTMTVenv(
 		slog.String("constraints", requirementsPath),
 	)
 
-	if err := runHostCommand(
-		env, setupLog, "", venvPython, "-m", "pip", "install", "--quiet",
-		"--constraint", requirementsPath, requirement,
-	); err != nil {
+	if err := installTMT(env, setupLog, venvPython, requirementsPath, requirement); err != nil {
 		return "", fmt.Errorf("install TMT:\n%w", err)
 	}
 
 	return tmtProgramPath, nil
+}
+
+func installTMT(
+	env *azldev.Env, setupLog string, venvPython string, requirementsPath string, requirement string,
+) error {
+	retryConfig := retry.DefaultConfig()
+	retryConfig.MaxAttempts = env.NetworkRetries()
+	retryConfig.InitialDelay = tmtPipRetryInitialDelay
+
+	var terminalErr error
+
+	err := retry.Do(env, retryConfig, func() error {
+		var diagnostics strings.Builder
+
+		command := exec.CommandContext(
+			env, venvPython, "-m", "pip", "install", "--quiet",
+			"--constraint", requirementsPath, requirement,
+		)
+
+		command.Stderr = &diagnostics
+
+		_, _, commandErr := runCapturedTMTCommand(env, command, setupLog, false)
+		if commandErr == nil {
+			return nil
+		}
+
+		if !retryableTMTPipDiagnostics(diagnostics.String()) {
+			// retry.Do retries every non-nil error. Preserve permanent failures separately.
+			terminalErr = commandErr
+
+			return nil
+		}
+
+		return commandErr
+	})
+
+	if terminalErr != nil {
+		return terminalErr
+	}
+
+	if err != nil {
+		return fmt.Errorf("retry TMT pip install:\n%w", err)
+	}
+
+	return nil
+}
+
+var pipHTTPFailure = regexp.MustCompile(`(?i)\b(?:http(?: error)?|error:|too many) (?:404|5\d\d)\b`)
+
+func retryableTMTPipDiagnostics(diagnostics string) bool {
+	// With '--quiet', pip can hide an index-page error behind a missing distribution.
+	return pipHTTPFailure.MatchString(diagnostics) ||
+		strings.Contains(strings.ToLower(diagnostics), "no matching distribution found")
 }
 
 func tmtInstallRequirement(provision string) string {
@@ -682,6 +810,10 @@ func tmtInstallRequirement(provision string) string {
 
 func componentTMTWorkDir(env *azldev.Env, configuredWorkDir string) (string, error) {
 	if configuredWorkDir == "" {
+		if env.WorkDir() != "" {
+			return filepath.Join(env.WorkDir(), "tmt"), nil
+		}
+
 		workDir, err := env.OSEnv().Getwd()
 		if err != nil {
 			return "", fmt.Errorf("get current working directory:\n%w", err)
@@ -830,7 +962,6 @@ func runOneTMTTest(
 
 	testDir := settings.WorkDir
 	repoDir := filepath.Join(testDir, "repo")
-	tmtWorkDir := filepath.Join(testDir, "native")
 
 	pluginDir, err := prepareTMTTestDir(env, testDir, settings)
 	if err != nil {
@@ -868,21 +999,71 @@ func runOneTMTTest(
 					"hardware constraints are resolved per-plan", test.Name)
 		}
 
-		hardwareArgs, err = resolvedPlanHardwareArgs(
-			env, runDir, settings.TMTProgramPath, config.Plan, settings.SetupLog,
-		)
+		hardwareArgs, err = resolveVirtualProvision(env, runDir, config.Plan, &settings)
 		if err != nil {
-			return fmt.Errorf("resolve hardware for TMT plan %#q:\n%w", config.Plan, err)
+			return err
 		}
+	}
+
+	return executeTMTPlan(env, settings, result, config, runDir, pluginDir, hardwareArgs)
+}
+
+func executeTMTPlan(
+	env *azldev.Env, settings tmtRunSettings, result *azldev.TestRunResult, config tmtConfig,
+	runDir, pluginDir string, hardwareArgs []string,
+) (err error) {
+	testDir := settings.WorkDir
+	tmtWorkDir := filepath.Join(testDir, "native")
+
+	tmtRunDir := ""
+	if settings.Provision == ProvisionVirtual || settings.Provision == ProvisionConnect {
+		tmtRunDir, err = prepareRemoteTMTRunDir(env)
+		if err != nil {
+			return err
+		}
+
+		tmtWorkDir = filepath.Join(tmtRunDir, "native")
+
+		defer func() {
+			err = errors.Join(err, finishRemoteTMTRun(env, tmtRunDir, settings))
+		}()
 	}
 
 	args := componentTMTArgs(config, tmtWorkDir, settings, hardwareArgs)
 
 	result.ExitCode, err = runTMTCommand(
-		env, filepath.Join(testDir, "runner.log"), runDir, pluginDir, settings.TMTProgramPath, settings.Provision, args...,
+		env, filepath.Join(testDir, "runner.log"), runDir, pluginDir, settings.TMTProgramPath,
+		settings.Provision, tmtRunDir, args...,
 	)
 
 	return err
+}
+
+func resolveVirtualProvision(
+	env *azldev.Env, runDir, planName string, settings *tmtRunSettings,
+) ([]string, error) {
+	provision, err := exportedPlanProvision(env, runDir, settings.TMTProgramPath, planName, settings.SetupLog)
+	if err != nil {
+		return nil, fmt.Errorf("resolve provisioning for TMT plan %#q:\n%w", planName, err)
+	}
+
+	hardware, _ := provision["hardware"].(map[string]any)
+
+	args, err := mergePlanHardwareArgs(hardware)
+	if err != nil {
+		return nil, fmt.Errorf("resolve hardware for TMT plan %#q:\n%w", planName, err)
+	}
+
+	if settings.Connection.User == "" {
+		user, _ := provision["user"].(string)
+
+		settings.Connection.User = user
+		if user == "" || user == "root" {
+			settings.Connection.User = tmtDefaultGuestUser
+		}
+	}
+
+	return args, nil
 }
 
 // resolveSourceRunDir validates that the given directory carries an fmf root,
@@ -995,7 +1176,7 @@ func componentTMTArgs(
 	// Only the virtual provisioner boots an image, so the disk and hardware
 	// constraints are meaningless for a local run.
 	if settings.Provision == ProvisionVirtual {
-		args = append(args, "--image", settings.ImagePath)
+		args = append(args, "--image", settings.ImagePath, "--user", settings.Connection.User)
 
 		// Emit hardware constraints from the plan, plus boot.method for UEFI.
 		for _, hardwareArg := range hardwareArgs {
@@ -1019,28 +1200,6 @@ func componentTMTArgs(
 	return args
 }
 
-// resolvedPlanHardwareArgs exports the plan's declared hardware constraints and
-// appends boot.method=uefi. TMT treats command-line --hardware options as a
-// replacement for a plan's hardware block, not an addition, so re-emitting the
-// resolved constraints retains requirements such as memory, CPU topology, and
-// disk size while adding UEFI firmware.
-func resolvedPlanHardwareArgs(
-	env *azldev.Env, repoDir string, tmtProgramPath string, plan string, setupLog string,
-) ([]string, error) {
-	// The plan export command produces no output in dry-run mode. In that case,
-	// emit only boot.method so the printed invocation represents what would run.
-	if env.DryRun() {
-		return []string{"boot.method = uefi"}, nil
-	}
-
-	hardware, err := exportedPlanHardware(env, repoDir, tmtProgramPath, plan, setupLog)
-	if err != nil {
-		return nil, err
-	}
-
-	return mergePlanHardwareArgs(hardware)
-}
-
 // exactPlanNamePattern returns a regular expression matching only the plan
 // named plan. TMT treats plan names passed to 'run plan --name' and to
 // 'plan export' as regular expressions searched anywhere in each plan's name,
@@ -1049,9 +1208,13 @@ func exactPlanNamePattern(plan string) string {
 	return "^" + regexp.QuoteMeta(plan) + "$"
 }
 
-func exportedPlanHardware(
+func exportedPlanProvision(
 	env *azldev.Env, repoDir string, tmtProgramPath string, plan string, setupLog string,
 ) (map[string]any, error) {
+	if env.DryRun() {
+		return map[string]any{}, nil
+	}
+
 	output, err := runHostCommandOutput(
 		env, setupLog, repoDir, tmtProgramPath, "plan", "export", exactPlanNamePattern(plan), "--how", "json",
 	)
@@ -1083,9 +1246,7 @@ func exportedPlanHardware(
 	}
 
 	if len(selected.Provision) > 0 {
-		if value, ok := selected.Provision[0]["hardware"].(map[string]any); ok {
-			return value, nil
-		}
+		return selected.Provision[0], nil
 	}
 
 	return map[string]any{}, nil
@@ -1262,12 +1423,23 @@ func runHostCommandOutput(env *azldev.Env, logPath string, dir string, program s
 // [tmtCommandEnv] layered on top of the inherited process environment. The exit
 // code is absent if the process did not start or was terminated by a signal.
 func runTMTCommand(
-	env *azldev.Env, logPath string, dir string, pluginDir string, tmtProgramPath string, provision string, args ...string,
+	env *azldev.Env, logPath string, dir string, pluginDir string, tmtProgramPath string,
+	provision string, runRoot string, args ...string,
 ) (*int, error) {
 	command := exec.CommandContext(env, tmtProgramPath, args...)
 	command.Dir = dir
 
-	command.Env = append(os.Environ(), tmtCommandEnv(env, pluginDir, provision)...)
+	if runRoot != "" && !env.DryRun() {
+		if err := validateRemoteTMTRunDir(runRoot); err != nil {
+			return nil, err
+		}
+	}
+
+	command.Env = append(os.Environ(), tmtCommandEnv(env, pluginDir, provision, runRoot)...)
+	if provision == ProvisionVirtual || provision == ProvisionConnect {
+		configureRemoteTMTCommand(command, syscall.Kill)
+	}
+
 	_, exitCode, err := runCapturedTMTCommand(env, command, logPath, false)
 
 	return exitCode, err
@@ -1275,7 +1447,7 @@ func runTMTCommand(
 
 // tmtCommandEnv returns the environment variables azldev adds on top of the
 // inherited process environment when invoking TMT.
-func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string {
+func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string, runRoot string) []string {
 	var vars []string
 
 	if pluginDir != "" {
@@ -1296,6 +1468,15 @@ func tmtCommandEnv(env *azldev.Env, pluginDir string, provision string) []string
 	// refuses to do without an explicit acknowledgement.
 	if provision == tmtProvisionLocal {
 		vars = append(vars, "TMT_FEELING_SAFE=1")
+	}
+
+	if runRoot != "" {
+		vars = append(vars, "TMPDIR="+filepath.Join(runRoot, tmtRunTempDir))
+		if provision == ProvisionConnect {
+			vars = append(vars, "AZLDEV_TMT_CONNECT_RUN_ROOT="+runRoot)
+		} else {
+			vars = append(vars, "AZLDEV_TMT_CONNECT_RUN_ROOT=")
+		}
 	}
 
 	return vars

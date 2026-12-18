@@ -225,7 +225,7 @@ func TestBuildComponentSkillDocumentsTMTArtifactsInBothModes(t *testing.T) {
 	}
 }
 
-func TestBuildComponentSkillDocumentsTMTConnect(t *testing.T) {
+func TestBuildComponentSkillDocumentsTMTProvisioning(t *testing.T) {
 	for _, withoutLockfile := range []bool{false, true} {
 		t.Run(fmt.Sprintf("withoutLockfile=%t", withoutLockfile), func(t *testing.T) {
 			doc, err := agentskill.NewCatalog(withoutLockfile).SkillDocument("azldev-build-component", testParams())
@@ -235,11 +235,19 @@ func TestBuildComponentSkillDocumentsTMTConnect(t *testing.T) {
 			doc = strings.Join(strings.Fields(doc), " ")
 			for _, guidance := range []string{
 				"azldev component test <name>",
-				"--rpm <candidate.rpm> --plan /plans/smoke --work-dir <artifacts> -O json",
+				"--rpm <candidate.rpm> --plan /plans/smoke -O json",
 				"JSON rows give the test, TMT exit code, artifact directory, and relative JUnit paths.",
 				"Keep the command's nonzero exit status; early failures may have logs but no JUnit.",
+				"`--work-dir` is host-only",
+				"`<project-work-dir>/tmt`, falling back to the current directory",
+				"always copy native artifacts back on success or failure",
+				"`--keep-run-dir` preserves only that host scratch for debugging",
+				"Virtual tests preserve a plan's non-root SSH user, defaulting to `azureuser` when " +
+					"the plan omits it or selects root.",
+				"Override with `--user <non-root-user>`; the account needs passwordless sudo after provisioning.",
+				"Do not enable root SSH.",
+				"Virtual and connect runs use automatic short, private `/var/tmp/azldev-tmt-*`",
 				"--provision connect --guest <host> --port 22 --user <user> --key <private-key>",
-				"Use `--work-dir /var/tmp/azldev-connect`",
 				"Guest, user, and key are required; port defaults to 22.",
 				"Relative key paths use the project directory.",
 				"Use a non-root user with passwordless sudo; tests modify the guest.",
@@ -247,6 +255,9 @@ func TestBuildComponentSkillDocumentsTMTConnect(t *testing.T) {
 				"Caller `TMT_PLUGINS` and `TMT_SSH_*` settings are inherited",
 				"TMT_SSH_STRICT_HOST_KEY_CHECKING=yes",
 				"TMT_SSH_USER_KNOWN_HOSTS_FILE=/absolute/path/to/known_hosts",
+				"--source-dir specs/a/azurelinux-repos",
+				"azldev comp prepare-sources -p which -o DIR",
+				"test `which` with `--source-dir DIR`",
 				"Do not use `--provision local` on a development host",
 			} {
 				assert.Contains(t, doc, guidance)

@@ -74,7 +74,7 @@ jobs:
       fail-fast: false
       matrix:
         host: [ubuntu-latest]
-        # The tmt target runs local coverage; virtual provisioning remains quarantined.
+        # The tmt target includes real QEMU provisioning as well as local and SSH tests.
         target: [component-idempotency, image, full-render, tmt]
     runs-on: ${{ matrix.host }}
     permissions:
@@ -98,6 +98,14 @@ jobs:
           sudo systemctl reload apparmor.service
           sudo apt-get install apparmor-utils
           sudo aa-disable /usr/sbin/unix_chkpwd
+
+      - name: Prepare and require KVM access for virtual TMT
+        if: matrix.target == 'tmt'
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u)" /dev/kvm
+          sudo chmod ug+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
 
       - name: Run tests
         env:
