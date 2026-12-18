@@ -191,8 +191,6 @@ func finishRemoteTMTRun(env *azldev.Env, root string, settings tmtRunSettings) e
 }
 
 func removeTMTScratch(fs opctx.FS, root string) error {
-	const ownerWriteSearch = 0o300
-
 	if err := afero.Walk(fs, root, func(path string, info os.FileInfo, err error) error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -202,8 +200,8 @@ func removeTMTScratch(fs opctx.FS, root string) error {
 			return fmt.Errorf("inspect scratch path %#q:\n%w", path, err)
 		}
 
-		if info.IsDir() && info.Mode()&ownerWriteSearch != ownerWriteSearch {
-			if err := fs.Chmod(path, info.Mode()|ownerWriteSearch); err != nil {
+		if info.IsDir() && info.Mode()&fileperms.PrivateDir != fileperms.PrivateDir {
+			if err := fs.Chmod(path, info.Mode()|fileperms.PrivateDir); err != nil {
 				return fmt.Errorf("make scratch directory %#q removable:\n%w", path, err)
 			}
 		}

@@ -36,6 +36,19 @@ type unreadableArtifactFS struct {
 
 type ownerWritableArtifactFS struct{ opctx.FS }
 
+func (fs ownerWritableArtifactFS) Open(path string) (afero.File, error) {
+	info, err := fs.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+
+	if info.IsDir() && info.Mode()&fileperms.OwnerRead == 0 {
+		return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+	}
+
+	return fs.FS.Open(path)
+}
+
 func (fs ownerWritableArtifactFS) OpenFile(path string, flags int, mode os.FileMode) (afero.File, error) {
 	if flags&os.O_CREATE != 0 {
 		dir, err := fs.Stat(filepath.Dir(path))
@@ -43,8 +56,7 @@ func (fs ownerWritableArtifactFS) OpenFile(path string, flags int, mode os.FileM
 			return nil, err
 		}
 
-		const ownerWriteSearch = 0o300
-		if dir.Mode().Perm()&ownerWriteSearch != ownerWriteSearch {
+		if dir.Mode()&fileperms.OwnerWriteSearch != fileperms.OwnerWriteSearch {
 			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
 		}
 	}
@@ -64,7 +76,7 @@ func (fs ownerWritableArtifactFS) RemoveAll(root string) error {
 				return err
 			}
 
-			if dir.Mode().Perm()&0o300 != 0o300 {
+			if dir.Mode()&fileperms.OwnerWriteSearch != fileperms.OwnerWriteSearch {
 				return &os.PathError{Op: "remove", Path: path, Err: os.ErrPermission}
 			}
 		}
@@ -402,19 +414,18 @@ func TestFailedCopyPreservesNativeArtifacts(t *testing.T) {
 }
 
 func TestFinishRemoteTMTRunPreservesReadOnlyArtifactsAndRemovesScratch(t *testing.T) {
-	const readOnly = 0o555
-
 	env := testutils.NewTestEnv(t)
 	root, err := prepareRemoteTMTRunDir(env.Env)
 	require.NoError(t, err)
+	require.NoError(t, env.TestFS.Mkdir(filepath.Join(root, tmtRunTempDir, "empty"), fileperms.None))
 
 	sourceDir := filepath.Join(root, "native")
 	sourceChild := filepath.Join(sourceDir, "logs")
 	require.NoError(t, fileutils.WriteFile(
 		env.TestFS, filepath.Join(sourceChild, "output.txt"), []byte("result"), fileperms.PrivateFile,
 	))
-	require.NoError(t, env.TestFS.Chmod(sourceChild, readOnly))
-	require.NoError(t, env.TestFS.Chmod(sourceDir, readOnly))
+	require.NoError(t, env.TestFS.Chmod(sourceChild, fileperms.ReadOnlyDir))
+	require.NoError(t, env.TestFS.Chmod(sourceDir, fileperms.ReadOnlyDir))
 	env.TestFS = ownerWritableArtifactFS{FS: env.TestFS}
 
 	const workDir = "/artifacts"
@@ -429,7 +440,7 @@ func TestFinishRemoteTMTRunPreservesReadOnlyArtifactsAndRemovesScratch(t *testin
 	for _, path := range []string{destination, retainedChild} {
 		info, err := env.TestFS.Stat(path)
 		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(readOnly), info.Mode().Perm(), path)
+		assert.Equal(t, fileperms.ReadOnlyDir, info.Mode().Perm(), path)
 	}
 
 	_, err = env.TestFS.Stat(root)
