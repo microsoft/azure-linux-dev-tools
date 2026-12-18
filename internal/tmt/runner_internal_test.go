@@ -34,6 +34,24 @@ type unreadableArtifactFS struct {
 	err     error
 }
 
+type ownerWritableArtifactFS struct{ opctx.FS }
+
+func (fs ownerWritableArtifactFS) OpenFile(path string, flags int, mode os.FileMode) (afero.File, error) {
+	if flags&os.O_CREATE != 0 {
+		dir, err := fs.Stat(filepath.Dir(path))
+		if err != nil {
+			return nil, err
+		}
+
+		const ownerWriteSearch = 0o300
+		if dir.Mode().Perm()&ownerWriteSearch != ownerWriteSearch {
+			return nil, &os.PathError{Op: "open", Path: path, Err: os.ErrPermission}
+		}
+	}
+
+	return fs.FS.OpenFile(path, flags, mode)
+}
+
 func (fs unreadableArtifactFS) Open(path string) (afero.File, error) {
 	if path == fs.blocked {
 		return nil, &os.PathError{Op: "open", Path: path, Err: fs.err}
@@ -356,6 +374,34 @@ func TestFailedCopyPreservesNativeArtifacts(t *testing.T) {
 	data, err := fileutils.ReadFile(original, report)
 	require.NoError(t, err)
 	assert.Equal(t, "results", string(data))
+}
+
+func TestCopyTMTNativeArtifactsPreservesReadOnlyDirectories(t *testing.T) {
+	const readOnly = 0o555
+
+	env := testutils.NewTestEnv(t)
+	sourceDir := "/scratch/native"
+	sourceChild := filepath.Join(sourceDir, "logs")
+	require.NoError(t, fileutils.WriteFile(
+		env.TestFS, filepath.Join(sourceChild, "output.txt"), []byte("result"), fileperms.PrivateFile,
+	))
+	require.NoError(t, env.TestFS.Chmod(sourceChild, readOnly))
+	require.NoError(t, env.TestFS.Chmod(sourceDir, readOnly))
+	env.TestFS = ownerWritableArtifactFS{FS: env.TestFS}
+
+	destination := "/artifacts/native"
+	require.NoError(t, copyTMTNativeArtifacts(env.Env, sourceDir, destination))
+
+	retainedChild := filepath.Join(destination, "logs")
+	data, err := fileutils.ReadFile(env.TestFS, filepath.Join(retainedChild, "output.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "result", string(data))
+
+	for _, path := range []string{destination, retainedChild} {
+		info, err := env.TestFS.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(readOnly), info.Mode().Perm(), path)
+	}
 }
 
 func TestPrepareRemoteTMTRunDirDryRunDoesNotCreateHostDirectory(t *testing.T) {

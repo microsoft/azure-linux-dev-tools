@@ -207,7 +207,7 @@ func copyTMTNativePath(env *azldev.Env, source string, destination string, info 
 	mode := info.Mode()
 	switch {
 	case mode.IsDir():
-		if err := env.FS().MkdirAll(destination, mode.Perm()); err != nil {
+		if err := env.FS().MkdirAll(destination, fileperms.PrivateDir); err != nil {
 			return fmt.Errorf("create directory %#q:\n%w", destination, err)
 		}
 
@@ -235,6 +235,10 @@ func copyTMTNativePath(env *azldev.Env, source string, destination string, info 
 			if err := copyTMTNativePath(env, childSource, childDestination, childInfo); err != nil {
 				return err
 			}
+		}
+
+		if err := env.FS().Chmod(destination, mode.Perm()); err != nil {
+			return fmt.Errorf("restore directory permissions for %#q:\n%w", destination, err)
 		}
 
 		return nil

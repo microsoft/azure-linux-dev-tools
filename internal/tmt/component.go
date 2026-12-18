@@ -232,18 +232,17 @@ _azldev_original_stop = GuestSsh.stop
 
 def _azldev_stop(self, logger):
 	# This hook runs from tmt's cleanup step, after the final finish and report
-	# pulls. The host-only sentinel prevents deletion if connect points back to
-	# the host or otherwise sees the same directory.
+	# pulls. Check the host-only sentinel with the same privileges as removal
+	# so an SSH user who cannot traverse the private host directory cannot bypass it.
 	cleanup_error = None
 	if _azldev_connect_run_root and not self.is_dry_run:
-		root = shlex.quote(_azldev_connect_run_root)
-		sentinel = shlex.quote(f"{_azldev_connect_run_root}/.azldev-tmt-host")
+		cleanup = (
+			'if test -e "$1/.azldev-tmt-host" || test -L "$1/.azldev-tmt-host"; then exit 0; fi\n'
+			'rm -rf --one-file-system -- "$1"'
+		)
 		try:
 			self.execute(
-				ShellScript(
-					f"if test -e {sentinel} || test -L {sentinel}; then exit 0; fi\n"
-					f"sudo -n rm -rf --one-file-system -- {root}"
-				),
+				ShellScript(shlex.join(["sudo", "-n", "sh", "-c", cleanup, "sh", _azldev_connect_run_root])),
 				silent=True,
 			)
 		except BaseException as error:

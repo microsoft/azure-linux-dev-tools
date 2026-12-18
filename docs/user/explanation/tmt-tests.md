@@ -325,8 +325,9 @@ JSON and CSV keep diagnostics on stderr. Example (paths are illustrative):
 `runner.log`, and a copied native TMT run directory. Virtual and connect TMT
 executions first write into an automatic private host scratch root under
 `/var/tmp`; azldev always copies available native artifacts into `artifactDir`,
-on both success and failure. After a successful copy, azldev removes the
-scratch root. If the copy itself fails, the error identifies the original
+on both success and failure. Read-only artifact directories are populated before
+their original permissions are restored. After a successful copy, azldev removes
+the scratch root. If the copy itself fails, the error identifies the original
 directory so you can recover the results before `/var/tmp` expires. Pass
 `--keep-run-dir` to preserve only that host scratch for debugging; it never
 replaces the retained copy, and does not change local-provisioner behavior.

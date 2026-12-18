@@ -1423,7 +1423,11 @@ func TestPrepareTMTTestDirSSHPlugins(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, string(plugin), "GuestSsh.pull = _azldev_pull")
 			assert.Contains(t, string(plugin), "GuestSsh.stop = _azldev_stop")
-			assert.Contains(t, string(plugin), `sudo -n rm -rf --one-file-system --`)
+			assert.Contains(t, string(plugin),
+				`shlex.join(["sudo", "-n", "sh", "-c", cleanup, "sh", _azldev_connect_run_root])`)
+			assert.Contains(t, string(plugin),
+				`if test -e "$1/.azldev-tmt-host" || test -L "$1/.azldev-tmt-host"; then exit 0; fi\n'`+
+					"\n\t\t\t"+`'rm -rf --one-file-system -- "$1"'`)
 			assert.Contains(t, string(plugin), "/var/tmp/azldev-tmt-[0-9]+")
 			assert.Contains(t, string(plugin), "cleanup_error")
 			assert.NotContains(t, string(plugin), "testcloud")
