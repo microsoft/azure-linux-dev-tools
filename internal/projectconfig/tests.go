@@ -84,9 +84,15 @@ func (k TestKind) IsValid() bool {
 	}
 }
 
-func orderedMapWithConst(key string, value any) *orderedmap.OrderedMap[string, *jsonschema.Schema] {
+// TestTypeADOPipeline is a metadata-only test type run by external orchestration
+// as an Azure DevOps pipeline. It has no framework subtable: the orchestrator maps
+// the test name to a pipeline.
+const TestTypeADOPipeline = "ado_pipeline"
+
+// typeConstProperties returns schema properties that match a test definition's 'type'.
+func typeConstProperties(testType string) *orderedmap.OrderedMap[string, *jsonschema.Schema] {
 	m := orderedmap.New[string, *jsonschema.Schema]()
-	m.Set(key, &jsonschema.Schema{Const: value})
+	m.Set("type", &jsonschema.Schema{Const: testType})
 
 	return m
 }
@@ -100,7 +106,7 @@ type TestDefinition struct {
 	// closed enum in the schema tag at the schema layer. [TestDefinition.Validate]
 	// rejects unknown values at load time; the schema enum and Validate should be
 	// kept in sync.
-	Type string `toml:"type" json:"type" jsonschema:"required,title=Type,description=Test framework type,enum=pytest,enum=lisa,enum=tmt"`
+	Type string `toml:"type" json:"type" jsonschema:"required,title=Type,description=Test framework type,enum=pytest,enum=lisa,enum=tmt,enum=ado_pipeline"`
 
 	// Human-readable description.
 	Description string `toml:"description,omitempty" json:"description,omitempty" jsonschema:"title=Description,description=Description of this test"`
@@ -405,6 +411,7 @@ func (inline *ComponentTMTConfig) testDefinition(name string) (TestDefinition, e
 }
 
 // Validate checks that exactly one framework subtable is set and it matches Type.
+// [TestTypeADOPipeline] tests take no framework subtable.
 func (t TestDefinition) Validate(testName string) error {
 	if t.Type == "" {
 		return fmt.Errorf("%w: test %#q is missing required field 'type'", ErrMissingTestField, testName)
@@ -423,6 +430,8 @@ func (t TestDefinition) Validate(testName string) error {
 		"pytest": {required: "pytest", disallowed: []string{"lisa", "tmt"}},
 		"lisa":   {required: "lisa", disallowed: []string{"pytest", "tmt"}},
 		"tmt":    {required: "tmt", disallowed: []string{"pytest", "lisa"}},
+
+		TestTypeADOPipeline: {disallowed: []string{"pytest", "lisa", "tmt"}},
 	}
 
 	rule, ok := typeRules[t.Type]
@@ -436,7 +445,7 @@ func (t TestDefinition) Validate(testName string) error {
 		"tmt":    t.Tmt != nil,
 	}
 
-	if !subtablePresence[rule.required] {
+	if rule.required != "" && !subtablePresence[rule.required] {
 		return fmt.Errorf(
 			"%w: test %#q of type %#q requires a [%s] subtable",
 			ErrMissingTestField,
@@ -896,10 +905,22 @@ func (TestDefinition) JSONSchemaExtend(schema *jsonschema.Schema) {
 		}},
 	}
 
+	noFrameworkSubtable := &jsonschema.Schema{
+		Not: &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
+			{Required: []string{"pytest"}},
+			{Required: []string{"lisa"}},
+			{Required: []string{"tmt"}},
+		}},
+	}
+
 	schema.AllOf = append(schema.AllOf,
-		&jsonschema.Schema{If: &jsonschema.Schema{Properties: orderedMapWithConst("type", "pytest")}, Then: onlyPytest},
-		&jsonschema.Schema{If: &jsonschema.Schema{Properties: orderedMapWithConst("type", "lisa")}, Then: onlyLisa},
-		&jsonschema.Schema{If: &jsonschema.Schema{Properties: orderedMapWithConst("type", "tmt")}, Then: onlyTmt},
+		&jsonschema.Schema{If: &jsonschema.Schema{Properties: typeConstProperties("pytest")}, Then: onlyPytest},
+		&jsonschema.Schema{If: &jsonschema.Schema{Properties: typeConstProperties("lisa")}, Then: onlyLisa},
+		&jsonschema.Schema{If: &jsonschema.Schema{Properties: typeConstProperties("tmt")}, Then: onlyTmt},
+		&jsonschema.Schema{
+			If:   &jsonschema.Schema{Properties: typeConstProperties(TestTypeADOPipeline)},
+			Then: noFrameworkSubtable,
+		},
 	)
 }
 

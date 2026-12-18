@@ -175,6 +175,41 @@ func TestProjectConfigFileValidation_TestDefinitionDisallowedSubtablePresentButE
 	assert.Contains(t, err.Error(), "lisa")
 }
 
+func TestProjectConfigFileValidation_ADOPipelineTestDefinition(t *testing.T) {
+	file := projectconfig.ConfigFile{
+		Tests: map[string]projectconfig.TestDefinition{
+			"image-smoke": {
+				Type:                 projectconfig.TestTypeADOPipeline,
+				Kind:                 projectconfig.TestKindFunctional,
+				RequiredCapabilities: []string{"machine-bootable"},
+			},
+		},
+	}
+
+	assert.NoError(t, file.Validate())
+}
+
+func TestProjectConfigFileValidation_ADOPipelineTestDefinitionRejectsFrameworkSubtables(t *testing.T) {
+	testCases := map[string]projectconfig.TestDefinition{
+		"pytest": {Type: projectconfig.TestTypeADOPipeline, Pytest: map[string]any{}},
+		"lisa":   {Type: projectconfig.TestTypeADOPipeline, Lisa: map[string]any{}},
+		"tmt":    {Type: projectconfig.TestTypeADOPipeline, Tmt: map[string]any{}},
+	}
+
+	for subtable, definition := range testCases {
+		t.Run(subtable, func(t *testing.T) {
+			file := projectconfig.ConfigFile{
+				Tests: map[string]projectconfig.TestDefinition{"image-smoke": definition},
+			}
+
+			err := file.Validate()
+			require.Error(t, err)
+			require.ErrorIs(t, err, projectconfig.ErrMismatchedTestSubtable)
+			assert.Contains(t, err.Error(), subtable)
+		})
+	}
+}
+
 func TestProjectConfigFileValidation_TestDefinitionInvalidKind(t *testing.T) {
 	file := projectconfig.ConfigFile{
 		Tests: map[string]projectconfig.TestDefinition{

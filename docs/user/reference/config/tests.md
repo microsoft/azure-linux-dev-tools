@@ -2,8 +2,8 @@
 
 The `[tests]` and `[test-groups]` sections declare framework-agnostic test
 metadata that components and images can target by name. Each test entry
-binds a single test (a pytest run, a LISA case, or a TMT plan)
-to a named identifier; each group entry bundles tests (and
+binds a single test (a pytest run, a LISA case, a TMT plan, or an Azure
+DevOps pipeline) to a named identifier; each group entry bundles tests (and
 named references) under one name so callers can reference a curated set
 without enumerating every member.
 
@@ -17,7 +17,7 @@ can evolve independently.
 
 | Field | TOML Key | Type | Required | Description |
 |-------|----------|------|----------|-------------|
-| Type | `type` | string | Yes | Test framework: `pytest`, `lisa`, or `tmt` |
+| Type | `type` | string | Yes | Test framework: `pytest`, `lisa`, `tmt`, or `ado_pipeline` |
 | Description | `description` | string | No | Human-readable description |
 | Kind | `kind` | string | No | Test kind hint: `functional` or `performance` |
 | Long running | `long-running` | boolean | No | Hints that this test may run for hours |
@@ -29,6 +29,25 @@ can evolve independently.
 
 Exactly one framework subtable must be present, and it must match `type`; the
 other two must be absent (the loader rejects a missing or mismatched subtable).
+An `ado_pipeline` test is the exception: it takes no framework subtable (see
+[Azure DevOps pipeline tests](#azure-devops-pipeline-tests)).
+
+### Azure DevOps Pipeline Tests
+
+A `type = "ado_pipeline"` test is metadata-only: external orchestration runs
+it by queuing an Azure DevOps pipeline, which it selects by the test's name.
+The pipeline, its repository ref, and the commit are configured in that
+orchestration service, not in azldev, so the test has no framework subtable
+and any `pytest`, `lisa`, or `tmt` subtable is rejected. `azldev image test`
+cannot run it locally.
+
+```toml
+[tests.image-smoke]
+type                  = "ado_pipeline"
+description           = "Image smoke validation run by an Azure DevOps pipeline"
+kind                  = "functional"
+required-capabilities = ["machine-bootable"]
+```
 
 ### LISA Fields
 

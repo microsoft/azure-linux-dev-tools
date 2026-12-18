@@ -1586,6 +1586,36 @@
               "tmt"
             ]
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ado_pipeline"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "pytest"
+                  ]
+                },
+                {
+                  "required": [
+                    "lisa"
+                  ]
+                },
+                {
+                  "required": [
+                    "tmt"
+                  ]
+                }
+              ]
+            }
+          }
         }
       ],
       "properties": {
@@ -1594,7 +1624,8 @@
           "enum": [
             "pytest",
             "lisa",
-            "tmt"
+            "tmt",
+            "ado_pipeline"
           ],
           "title": "Type",
           "description": "Test framework type"
