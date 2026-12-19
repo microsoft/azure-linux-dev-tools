@@ -276,6 +276,13 @@ func runResolvedTest(
 			resolvedTest.Name,
 		)
 
+	case projectconfig.TestTypeADOPipeline:
+		return fmt.Errorf(
+			"ADO pipeline tests cannot be run locally via 'azldev image test'; "+
+				"test %#q is metadata-only for external orchestration",
+			resolvedTest.Name,
+		)
+
 	default:
 		return fmt.Errorf("unsupported test type %#q for test %#q", resolvedTest.Definition.Type, resolvedTest.Name)
 	}

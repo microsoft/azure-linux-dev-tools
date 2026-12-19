@@ -175,6 +175,95 @@ func TestProjectConfigFileValidation_TestDefinitionDisallowedSubtablePresentButE
 	assert.Contains(t, err.Error(), "lisa")
 }
 
+func TestProjectConfigFileValidation_ADOPipelineTestDefinition(t *testing.T) {
+	var file projectconfig.ConfigFile
+
+	decoder := toml.NewDecoder(bytes.NewBufferString(`[tests.image-smoke]
+type = "ado-pipeline"
+kind = "functional"
+required-capabilities = ["machine-bootable"]
+
+[tests.image-smoke.ado-pipeline]
+ref = "refs/heads/release/4.0"
+commit = "0123456789abcdef0123456789abcdef01234567"
+`)).DisallowUnknownFields()
+	require.NoError(t, decoder.Decode(&file))
+	require.NoError(t, file.Validate())
+	assert.Equal(t, map[string]any{
+		"ref":    "refs/heads/release/4.0",
+		"commit": "0123456789abcdef0123456789abcdef01234567",
+	}, file.Tests["image-smoke"].ADOPipeline)
+
+	file.Tests["image-smoke"] = projectconfig.TestDefinition{Type: projectconfig.TestTypeADOPipeline}
+	assert.NoError(t, file.Validate(), "the ado-pipeline subtable is optional")
+}
+
+func TestProjectConfigFileValidation_ADOPipelineTestDefinitionInvalidSubtable(t *testing.T) {
+	testCases := map[string]map[string]any{
+		"ref without refs/ prefix": {"ref": "main"},
+		"pull request ref":         {"ref": "refs/pull/1/merge"},
+		"ref with empty name":      {"ref": "refs/heads/"},
+		"ref with trailing slash":  {"ref": "refs/heads/main/"},
+		"ref with whitespace":      {"ref": "refs/heads/my branch"},
+		"non-string ref":           {"ref": 1},
+		"short commit":             {"commit": "0123456"},
+		"non-hex commit":           {"commit": "zz23456789abcdef0123456789abcdef01234567"},
+		"non-string commit":        {"commit": true},
+	}
+
+	for name, adoPipeline := range testCases {
+		t.Run(name, func(t *testing.T) {
+			file := projectconfig.ConfigFile{
+				Tests: map[string]projectconfig.TestDefinition{"image-smoke": {
+					Type:        projectconfig.TestTypeADOPipeline,
+					ADOPipeline: adoPipeline,
+				}},
+			}
+
+			err := file.Validate()
+			require.Error(t, err)
+			require.ErrorIs(t, err, projectconfig.ErrInvalidADOPipelineConfig)
+			assert.Contains(t, err.Error(), "image-smoke")
+		})
+	}
+}
+
+func TestProjectConfigFileValidation_ADOPipelineSubtableRejectedOnOtherTypes(t *testing.T) {
+	file := projectconfig.ConfigFile{
+		Tests: map[string]projectconfig.TestDefinition{"smoke": {
+			Type:        "lisa",
+			Lisa:        map[string]any{"testcase-name": "smoke_test"},
+			ADOPipeline: map[string]any{"ref": "refs/heads/main"},
+		}},
+	}
+
+	err := file.Validate()
+	require.Error(t, err)
+	require.ErrorIs(t, err, projectconfig.ErrMismatchedTestSubtable)
+	assert.Contains(t, err.Error(), "ado-pipeline")
+}
+
+func TestProjectConfigFileValidation_ADOPipelineTestDefinitionRejectsFrameworkSubtables(t *testing.T) {
+	testCases := map[string]projectconfig.TestDefinition{
+		"pytest": {Type: projectconfig.TestTypeADOPipeline, Pytest: map[string]any{}},
+		"lisa":   {Type: projectconfig.TestTypeADOPipeline, Lisa: map[string]any{}},
+		"tmt":    {Type: projectconfig.TestTypeADOPipeline, Tmt: map[string]any{}},
+	}
+
+	for subtable, definition := range testCases {
+		t.Run(subtable, func(t *testing.T) {
+			file := projectconfig.ConfigFile{
+				Tests: map[string]projectconfig.TestDefinition{"image-smoke": definition},
+			}
+
+			err := file.Validate()
+			require.Error(t, err)
+			require.ErrorIs(t, err, projectconfig.ErrMismatchedTestSubtable)
+			assert.Contains(t, err.Error(), subtable)
+		})
+	}
+}
+
 func TestProjectConfigFileValidation_TestDefinitionInvalidKind(t *testing.T) {
 	file := projectconfig.ConfigFile{
 		Tests: map[string]projectconfig.TestDefinition{
