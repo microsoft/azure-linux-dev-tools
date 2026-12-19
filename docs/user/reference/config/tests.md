@@ -17,7 +17,7 @@ can evolve independently.
 
 | Field | TOML Key | Type | Required | Description |
 |-------|----------|------|----------|-------------|
-| Type | `type` | string | Yes | Test framework: `pytest`, `lisa`, `tmt`, or `ado_pipeline` |
+| Type | `type` | string | Yes | Test framework: `pytest`, `lisa`, `tmt`, or `ado-pipeline` |
 | Description | `description` | string | No | Human-readable description |
 | Kind | `kind` | string | No | Test kind hint: `functional` or `performance` |
 | Long running | `long-running` | boolean | No | Hints that this test may run for hours |
@@ -26,7 +26,7 @@ can evolve independently.
 | Lisa | `lisa` | table | When `type = "lisa"` | LISA-specific configuration (see [LISA fields](#lisa-fields)) |
 | Tmt | `tmt` | table | When `type = "tmt"` | TMT plan configuration (see [TMT fields](#tmt-fields)) |
 | Pytest | `pytest` | table | When `type = "pytest"` | pytest-specific configuration (see [Pytest fields](#pytest-fields)) |
-| ADO pipeline | `ado-pipeline` | table | No | Only for `type = "ado_pipeline"`: pipeline repository ref and/or commit (see [Azure DevOps pipeline tests](#azure-devops-pipeline-tests)) |
+| ADO pipeline | `ado-pipeline` | table | No | Only for `type = "ado-pipeline"`: pipeline repository ref and/or commit (see [Azure DevOps pipeline tests](#azure-devops-pipeline-tests)) |
 
 Only the subtable matching `type` may be present; the loader rejects a
 subtable for any other type. The `pytest`, `lisa`, and `tmt` subtables are
@@ -34,7 +34,7 @@ required for their types, while `ado-pipeline` is optional.
 
 ### Azure DevOps Pipeline Tests
 
-A `type = "ado_pipeline"` test is metadata-only: external orchestration runs
+A `type = "ado-pipeline"` test is metadata-only: external orchestration runs
 it by queuing an Azure DevOps pipeline, which it selects by the test's name.
 `azldev image test` cannot run it locally.
 
@@ -50,7 +50,7 @@ when the subtable is omitted.
 
 ```toml
 [tests.image-smoke]
-type                  = "ado_pipeline"
+type                  = "ado-pipeline"
 description           = "Image smoke validation run by an Azure DevOps pipeline"
 kind                  = "functional"
 required-capabilities = ["machine-bootable"]

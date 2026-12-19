@@ -179,7 +179,7 @@ func TestProjectConfigFileValidation_ADOPipelineTestDefinition(t *testing.T) {
 	var file projectconfig.ConfigFile
 
 	decoder := toml.NewDecoder(bytes.NewBufferString(`[tests.image-smoke]
-type = "ado_pipeline"
+type = "ado-pipeline"
 kind = "functional"
 required-capabilities = ["machine-bootable"]
 

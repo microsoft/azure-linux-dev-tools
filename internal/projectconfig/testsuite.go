@@ -79,7 +79,7 @@ var (
 	ErrInvalidTmtConfig = errors.New("invalid tmt configuration")
 	// ErrInvalidPytestConfig is returned when a pytest test has invalid or missing configuration.
 	ErrInvalidPytestConfig = errors.New("invalid pytest configuration")
-	// ErrInvalidADOPipelineConfig is returned when an ado_pipeline test has an invalid 'ado-pipeline' subtable.
+	// ErrInvalidADOPipelineConfig is returned when an ado-pipeline test has an invalid 'ado-pipeline' subtable.
 	ErrInvalidADOPipelineConfig = errors.New("invalid ado-pipeline configuration")
 	// ErrInvalidInstallMode is returned when a [PytestConfig.Install] value is not recognized.
 	ErrInvalidInstallMode = errors.New("invalid install mode")

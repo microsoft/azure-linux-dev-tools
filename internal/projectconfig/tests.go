@@ -89,7 +89,7 @@ func (k TestKind) IsValid() bool {
 // as an Azure DevOps pipeline that it maps from the test name. Its optional
 // [TestDefinition.ADOPipeline] subtable selects the pipeline repository ref or
 // commit; the orchestrator decides whether to honor it.
-const TestTypeADOPipeline = "ado_pipeline"
+const TestTypeADOPipeline = "ado-pipeline"
 
 // typeConstProperties returns schema properties that match a test definition's 'type'.
 func typeConstProperties(testType string) *orderedmap.OrderedMap[string, *jsonschema.Schema] {
@@ -108,7 +108,7 @@ type TestDefinition struct {
 	// closed enum in the schema tag at the schema layer. [TestDefinition.Validate]
 	// rejects unknown values at load time; the schema enum and Validate should be
 	// kept in sync.
-	Type string `toml:"type" json:"type" jsonschema:"required,title=Type,description=Test framework type,enum=pytest,enum=lisa,enum=tmt,enum=ado_pipeline"`
+	Type string `toml:"type" json:"type" jsonschema:"required,title=Type,description=Test framework type,enum=pytest,enum=lisa,enum=tmt,enum=ado-pipeline"`
 
 	// Human-readable description.
 	Description string `toml:"description,omitempty" json:"description,omitempty" jsonschema:"title=Description,description=Description of this test"`
@@ -136,7 +136,7 @@ type TestDefinition struct {
 
 	// ADOPipeline optionally selects the Azure DevOps pipeline repository 'ref'
 	// and/or 'commit' for a [TestTypeADOPipeline] test.
-	ADOPipeline map[string]any `toml:"ado-pipeline,omitempty" json:"adoPipeline,omitempty" jsonschema:"title=Azure DevOps pipeline config,description=Azure DevOps pipeline repository ref and/or commit for an ado_pipeline test"`
+	ADOPipeline map[string]any `toml:"ado-pipeline,omitempty" json:"adoPipeline,omitempty" jsonschema:"title=Azure DevOps pipeline config,description=Azure DevOps pipeline repository ref and/or commit for an ado-pipeline test"`
 
 	// dir is the directory of the config file that defined this test. It is not
 	// serialized (so 'azldev config dump' is unaffected) and is populated during

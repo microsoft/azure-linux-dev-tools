@@ -1606,7 +1606,7 @@
           "if": {
             "properties": {
               "type": {
-                "const": "ado_pipeline"
+                "const": "ado-pipeline"
               }
             }
           },
@@ -1640,7 +1640,7 @@
             "pytest",
             "lisa",
             "tmt",
-            "ado_pipeline"
+            "ado-pipeline"
           ],
           "title": "Type",
           "description": "Test framework type"
@@ -1707,7 +1707,7 @@
           },
           "type": "object",
           "title": "Azure DevOps pipeline config",
-          "description": "Azure DevOps pipeline repository ref and/or commit for an ado_pipeline test"
+          "description": "Azure DevOps pipeline repository ref and/or commit for an ado-pipeline test"
         }
       },
       "additionalProperties": false,
