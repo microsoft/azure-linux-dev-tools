@@ -10,9 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 
 	"github.com/cavaliergopher/cpio"
 	rpmlib "github.com/cavaliergopher/rpm"
@@ -23,6 +27,10 @@ import (
 	"github.com/ulikunitz/xz"
 	"github.com/ulikunitz/xz/lzma"
 )
+
+const maxSymlinkHops = 255
+
+var errSymlinkEscapes = errors.New("symlink resolves outside the destination")
 
 // RPMExtractor interface defines methods for extracting RPM packages.
 type RPMExtractor interface {
@@ -96,6 +104,12 @@ func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, desti
 
 	cpioReader := cpio.NewReader(payloadReader)
 
+	var symlinks []string
+
+	defer func() {
+		err = errors.Join(err, validateSymlinks(root, symlinks))
+	}()
+
 	for {
 		hdr, readErr := cpioReader.Next()
 		if errors.Is(readErr, io.EOF) {
@@ -132,9 +146,103 @@ func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, desti
 		if err != nil {
 			return fmt.Errorf("failed to extract %#q from RPM:\n%w", hdr.Name, err)
 		}
+
+		if hdr.FileInfo().Mode()&os.ModeSymlink != 0 {
+			symlinks = append(symlinks, name)
+		}
 	}
 
 	return nil
+}
+
+func validateSymlinks(root *os.Root, symlinks []string) error {
+	errs := make([]error, 0, len(symlinks))
+
+	for _, link := range symlinks {
+		resolveErr := resolveWithinRoot(root, link)
+		if resolveErr == nil {
+			continue
+		}
+
+		errs = append(errs, fmt.Errorf("cpio symlink %#q does not stay within the destination:\n%w", link, resolveErr))
+
+		if removeErr := root.Remove(link); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("failed to remove escaping symlink %#q:\n%w", link, removeErr))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+func resolveWithinRoot(root *os.Root, name string) error {
+	pending := strings.Split(filepath.ToSlash(name), "/")
+	resolved := make([]string, 0, len(pending))
+
+	for hops := 0; len(pending) > 0; {
+		component := pending[0]
+		pending = pending[1:]
+
+		switch component {
+		case "", ".":
+			continue
+		case "..":
+			if len(resolved) == 0 {
+				return errSymlinkEscapes
+			}
+
+			resolved = resolved[:len(resolved)-1]
+
+			continue
+		}
+
+		current := filepath.Join(append(slices.Clone(resolved), component)...)
+
+		target, isLink, err := readLinkWithinRoot(root, current)
+		if err != nil {
+			return err
+		}
+
+		if !isLink {
+			resolved = append(resolved, component)
+
+			continue
+		}
+
+		hops++
+		if hops > maxSymlinkHops {
+			return fmt.Errorf("too many levels of symlinks resolving %#q", name)
+		}
+
+		if filepath.IsAbs(target) {
+			return errSymlinkEscapes
+		}
+
+		pending = append(strings.Split(filepath.ToSlash(target), "/"), pending...)
+	}
+
+	return nil
+}
+
+func readLinkWithinRoot(root *os.Root, name string) (string, bool, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return "", false, nil
+	}
+
+	if err != nil {
+		return "", false, fmt.Errorf("failed to inspect %#q:\n%w", name, err)
+	}
+
+	if info.Mode()&os.ModeSymlink == 0 {
+		return "", false, nil
+	}
+
+	target, err := root.Readlink(name)
+	if err != nil {
+		return "", false, fmt.Errorf("failed to read symlink %#q:\n%w", name, err)
+	}
+
+	return target, true, nil
 }
 
 func (e *RPMExtractorImpl) extractDirectory(root *os.Root, name string, mode os.FileMode) error {

@@ -191,3 +191,78 @@ func TestExtractArchiveContentsAcceptsDirectoryEntry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "docs", string(content))
 }
+
+func TestExtractArchiveContentsRejectsSymlinkThroughAliasedParent(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioSymlink(t, writer, "alias", ".")
+	writeCpioSymlink(t, writer, "alias/link", "../outside")
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, _ := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.Error(t, err)
+
+	_, statErr := os.Lstat(filepath.Join(destDir, "link"))
+	assert.True(t, os.IsNotExist(statErr), "the escaping symlink must be removed")
+}
+
+func TestExtractArchiveContentsRejectsSymlinkChainCompletedLater(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioSymlink(t, writer, "up", "hop/..")
+	writeCpioSymlink(t, writer, "hop", ".")
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, _ := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.Error(t, err)
+
+	_, statErr := os.Lstat(filepath.Join(destDir, "up"))
+	assert.True(t, os.IsNotExist(statErr), "the escaping symlink must be removed")
+}
+
+func TestExtractArchiveContentsAcceptsSymlinkChainWithinDestination(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioRegularFile(t, writer, "usr/lib/libfoo.so.1.0", []byte("lib"))
+	writeCpioSymlink(t, writer, "usr/lib/libfoo.so.1", "libfoo.so.1.0")
+	writeCpioSymlink(t, writer, "usr/lib/libfoo.so", "libfoo.so.1")
+	writeCpioSymlink(t, writer, "lib", "usr/lib")
+	writeCpioSymlink(t, writer, "usr/bin/dangling", "../missing/target")
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, _ := newTestExtractor(t)
+
+	require.NoError(t, extractor.extractArchiveContents(&payload, destDir))
+
+	content, err := os.ReadFile(filepath.Join(destDir, "lib", "libfoo.so"))
+	require.NoError(t, err)
+	assert.Equal(t, "lib", string(content))
+}
+
+func TestExtractArchiveContentsRemovesEscapingSymlinksOnLaterFailure(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	writeCpioSymlink(t, writer, "alias", ".")
+	writeCpioSymlink(t, writer, "alias/first", "../outside")
+	writeCpioSymlink(t, writer, "alias/second", "../elsewhere")
+	writeCpioRegularFile(t, writer, "../escaped.txt", []byte("owned"))
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, _ := newTestExtractor(t)
+
+	err := extractor.extractArchiveContents(&payload, destDir)
+	require.Error(t, err)
+
+	for _, name := range []string{"first", "second"} {
+		_, statErr := os.Lstat(filepath.Join(destDir, name))
+		assert.True(t, os.IsNotExist(statErr), "escaping symlink %q must be removed", name)
+	}
+}
