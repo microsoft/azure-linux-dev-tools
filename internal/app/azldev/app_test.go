@@ -9,6 +9,7 @@ import (
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/testutils"
+	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/mock"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -292,6 +293,35 @@ func TestApp_DefaultDistroOverrides(t *testing.T) {
 			assert.True(t, ran)
 		})
 	}
+}
+
+func TestApp_DefaultDistroOverridesDoNotPersistAcrossExecutions(t *testing.T) {
+	app := createTestApp(t)
+
+	var observed []projectconfig.DistroReference
+
+	cmd := &cobra.Command{
+		Use: "test-cmd",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			env, err := azldev.GetEnvFromCommand(cmd)
+			require.NoError(t, err)
+
+			observed = append(observed, env.Config().Project.DefaultDistro)
+
+			return nil
+		},
+	}
+
+	app.AddTopLevelCommand(cmd)
+
+	assert.Zero(t, app.Execute([]string{"test-cmd", "--default-distro=my-distro", "--default-distro-version=2.0"}))
+	assert.Zero(t, app.Execute([]string{"test-cmd", "--default-distro=", "--default-distro-version="}))
+	assert.Zero(t, app.Execute([]string{"test-cmd", "--default-distro-version=3.0"}))
+
+	require.Len(t, observed, 3)
+	assert.Equal(t, projectconfig.DistroReference{Name: "my-distro", Version: "2.0"}, observed[0])
+	assert.Equal(t, projectconfig.DistroReference{}, observed[1])
+	assert.Equal(t, projectconfig.DistroReference{Version: "3.0"}, observed[2])
 }
 
 func TestApp_ConcurrencyOption(t *testing.T) {

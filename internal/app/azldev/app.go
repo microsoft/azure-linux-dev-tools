@@ -54,6 +54,8 @@ type App struct {
 	configFiles             []string
 	defaultDistro           string
 	defaultDistroVersion    string
+	distroBaseConfig        *projectconfig.ProjectConfig
+	distroBase              projectconfig.DistroReference
 	colorMode               ColorMode
 	uniqueMockRoot          bool
 
@@ -144,15 +146,7 @@ lives), or use -C to point to one.`,
 			env.SetPermissiveConfigParsing(app.permissiveConfigEnabled())
 			env.SetUniqueMockRoot(app.uniqueMockRoot, command.Name())
 
-			if config := env.Config(); config != nil {
-				if app.defaultDistro != "" {
-					config.Project.DefaultDistro.Name = app.defaultDistro
-				}
-
-				if app.defaultDistroVersion != "" {
-					config.Project.DefaultDistro.Version = app.defaultDistroVersion
-				}
-			}
+			app.applyDefaultDistroOverrides(env.Config())
 
 			return nil
 		},
@@ -178,6 +172,27 @@ lives), or use -C to point to one.`,
 	app.registerGlobalFlags()
 
 	return app
+}
+
+func (app *App) applyDefaultDistroOverrides(config *projectconfig.ProjectConfig) {
+	if config == nil {
+		return
+	}
+
+	if app.distroBaseConfig != config {
+		app.distroBaseConfig = config
+		app.distroBase = config.Project.DefaultDistro
+	}
+
+	config.Project.DefaultDistro = app.distroBase
+
+	if app.defaultDistro != "" {
+		config.Project.DefaultDistro.Name = app.defaultDistro
+	}
+
+	if app.defaultDistroVersion != "" {
+		config.Project.DefaultDistro.Version = app.defaultDistroVersion
+	}
 }
 
 // registerGlobalFlags defines all persistent (global) flags for the CLI.
