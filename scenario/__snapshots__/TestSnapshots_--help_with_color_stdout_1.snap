@@ -28,6 +28,8 @@ Meta commands:
       [1;36m--color[0m [3;38;2;68;68;68mmode[0m                       output colorization mode {always, auto, never} (default auto)
       [1;36m--concurrency[0m [3;38;2;68;68;68mint[0m                  base concurrency limit (default: number of logical CPUs; minimum 1)
       [1;36m--config-file[0m [3;38;2;68;68;68mstringArray[0m          additional TOML config file(s) to merge (may be repeated)
+      [1;36m--default-distro[0m [3;38;2;68;68;68mstring[0m            override project.default[1;36m-distro.name[0m
+      [1;36m--default-distro-version[0m [3;38;2;68;68;68mstring[0m    override project.default[1;36m-distro.version[0m
   [1;36m-n,[0m [1;36m--dry-run[=true|false][0m             dry run only (do not take action)
   [1;36m-h,[0m [1;36m--help[=true|false][0m                help for azldev
       [1;36m--network-retries[0m [3;38;2;68;68;68mint[0m              maximum number of attempts for network operations (minimum 1) (default 3)
