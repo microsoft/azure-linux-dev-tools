@@ -124,7 +124,7 @@ func (e *RPMExtractorImpl) extractArchiveContents(payloadReader io.Reader, desti
 		}
 
 		if hdr.Mode.IsDir() {
-			err = e.extractDirectory(root, name, hdr.FileInfo().Mode())
+			err = e.extractDirectory(root, name, hdr.FileInfo().Mode().Perm())
 		} else {
 			err = e.extractNonDir(root, hdr, name, cpioReader)
 		}

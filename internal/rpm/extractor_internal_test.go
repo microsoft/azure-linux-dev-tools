@@ -167,3 +167,27 @@ func TestExtractArchiveContentsRejectsRootedEntryName(t *testing.T) {
 	_, statErr := os.Stat(escaped)
 	assert.True(t, os.IsNotExist(statErr), "the rooted entry name must not be written outside the destination")
 }
+
+func TestExtractArchiveContentsAcceptsDirectoryEntry(t *testing.T) {
+	var payload bytes.Buffer
+
+	writer := cpio.NewWriter(&payload)
+	require.NoError(t, writer.WriteHeader(&cpio.Header{
+		Name: "usr/share/doc",
+		Mode: cpio.TypeDir | 0o755,
+	}))
+	writeCpioRegularFile(t, writer, "usr/share/doc/README", []byte("docs"))
+	require.NoError(t, writer.Close())
+
+	extractor, destDir, _ := newTestExtractor(t)
+
+	require.NoError(t, extractor.extractArchiveContents(&payload, destDir))
+
+	info, err := os.Stat(filepath.Join(destDir, "usr", "share", "doc"))
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+
+	content, err := os.ReadFile(filepath.Join(destDir, "usr", "share", "doc", "README"))
+	require.NoError(t, err)
+	assert.Equal(t, "docs", string(content))
+}
