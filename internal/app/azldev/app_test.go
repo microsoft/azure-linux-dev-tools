@@ -231,6 +231,69 @@ func TestApp_PermissiveConfigOption_DefaultFalse(t *testing.T) {
 	assert.True(t, ran)
 }
 
+func TestApp_DefaultDistroOverrides(t *testing.T) {
+	testCases := []struct {
+		name            string
+		args            []string
+		expectedName    string
+		expectedVersion string
+	}{
+		{
+			name: "no overrides",
+			args: []string{"test-cmd"},
+		},
+		{
+			name:         "distro only",
+			args:         []string{"--default-distro", "my-distro", "test-cmd"},
+			expectedName: "my-distro",
+		},
+		{
+			name:            "version only",
+			args:            []string{"--default-distro-version", "2.0", "test-cmd"},
+			expectedVersion: "2.0",
+		},
+		{
+			name:            "both",
+			args:            []string{"--default-distro", "my-distro", "--default-distro-version", "2.0", "test-cmd"},
+			expectedName:    "my-distro",
+			expectedVersion: "2.0",
+		},
+		{
+			name:            "assignment syntax",
+			args:            []string{"test-cmd", "--default-distro=my-distro", "--default-distro-version=2.0"},
+			expectedName:    "my-distro",
+			expectedVersion: "2.0",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			app := createTestApp(t)
+
+			ran := false
+			cmd := &cobra.Command{
+				Use: "test-cmd",
+				RunE: func(cmd *cobra.Command, _ []string) error {
+					env, err := azldev.GetEnvFromCommand(cmd)
+					require.NoError(t, err)
+
+					assert.Equal(t, testCase.expectedName, env.Config().Project.DefaultDistro.Name)
+					assert.Equal(t, testCase.expectedVersion, env.Config().Project.DefaultDistro.Version)
+
+					ran = true
+
+					return nil
+				},
+			}
+
+			app.AddTopLevelCommand(cmd)
+
+			assert.Zero(t, app.Execute(testCase.args))
+			assert.True(t, ran)
+		})
+	}
+}
+
 func TestApp_ConcurrencyOption(t *testing.T) {
 	testCases := []struct {
 		name     string

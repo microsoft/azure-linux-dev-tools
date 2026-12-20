@@ -52,6 +52,8 @@ type App struct {
 	permissiveConfigParsing bool
 	commandPermissiveConfig bool
 	configFiles             []string
+	defaultDistro           string
+	defaultDistroVersion    string
 	colorMode               ColorMode
 	uniqueMockRoot          bool
 
@@ -142,6 +144,16 @@ lives), or use -C to point to one.`,
 			env.SetPermissiveConfigParsing(app.permissiveConfigEnabled())
 			env.SetUniqueMockRoot(app.uniqueMockRoot, command.Name())
 
+			if config := env.Config(); config != nil {
+				if app.defaultDistro != "" {
+					config.Project.DefaultDistro.Name = app.defaultDistro
+				}
+
+				if app.defaultDistroVersion != "" {
+					config.Project.DefaultDistro.Version = app.defaultDistroVersion
+				}
+			}
+
 			return nil
 		},
 		// Silence errors, as we handle them ourselves; note that this will get
@@ -180,6 +192,10 @@ func (app *App) registerGlobalFlags() {
 		"path to Azure Linux project")
 	app.cmd.PersistentFlags().StringArrayVar(&app.configFiles, "config-file", nil,
 		"additional TOML config file(s) to merge (may be repeated)")
+	app.cmd.PersistentFlags().StringVar(&app.defaultDistro, "default-distro", "",
+		"override project.default-distro.name")
+	app.cmd.PersistentFlags().StringVar(&app.defaultDistroVersion, "default-distro-version", "",
+		"override project.default-distro.version")
 	app.cmd.PersistentFlags().BoolVarP(&app.dryRun, "dry-run", "n", false, "dry run only (do not take action)")
 	app.cmd.PersistentFlags().IntVar(&app.concurrency, "concurrency", 0,
 		"base concurrency limit (default: number of logical CPUs; minimum 1)")
