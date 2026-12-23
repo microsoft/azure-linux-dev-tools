@@ -79,7 +79,7 @@ func TestEmbedFSDirectoryOperations(t *testing.T) {
 		require.NoError(t, err)
 
 		// Verify we have the expected files and directories
-		var fileNames []string
+		fileNames := make([]string, 0, len(fileInfos))
 		for _, fi := range fileInfos {
 			fileNames = append(fileNames, fi.Name())
 		}

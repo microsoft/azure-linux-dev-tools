@@ -577,12 +577,15 @@ func (p *sourcePreparerImpl) collectOverlays(
 ) []projectconfig.ComponentOverlay {
 	config := component.GetConfig()
 
-	var allOverlays []projectconfig.ComponentOverlay
+	checkOverlays := synthesizeCheckSkipOverlays(config.Build.Check)
+	headerOverlay := generateFileHeaderOverlay()
+	allOverlays := make([]projectconfig.ComponentOverlay, 0,
+		len(macroOverlays)+len(config.Overlays)+len(checkOverlays)+len(headerOverlay))
 
 	allOverlays = append(allOverlays, macroOverlays...)
 	allOverlays = append(allOverlays, config.Overlays...)
-	allOverlays = append(allOverlays, synthesizeCheckSkipOverlays(config.Build.Check)...)
-	allOverlays = append(allOverlays, generateFileHeaderOverlay()...)
+	allOverlays = append(allOverlays, checkOverlays...)
+	allOverlays = append(allOverlays, headerOverlay...)
 
 	return allOverlays
 }

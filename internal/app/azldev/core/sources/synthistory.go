@@ -82,7 +82,7 @@ func FindFingerprintChanges(
 		meta CommitMetadata
 	}
 
-	var entries []entry //nolint:prealloc // size not known ahead of time.
+	var entries []entry
 
 	for _, meta := range metas {
 		lock, err := lockfile.ShowAtCommit(projectRepo, meta.Hash, lockFileRelPath)
@@ -879,7 +879,7 @@ func gitLogFileMetadata(
 
 	blocks := strings.Split(output, "\x01")
 
-	var metas []CommitMetadata //nolint:prealloc // trailing empty block after split.
+	var metas []CommitMetadata
 
 	for _, block := range blocks {
 		block = strings.Trim(block, "\r\n")

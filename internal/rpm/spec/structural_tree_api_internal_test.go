@@ -1119,7 +1119,8 @@ func TestRemoveSectionsDoesNotEvaluateConditionalValues(t *testing.T) {
 }
 
 func TestTreeEditKeepsEscapedBracedMacrosOpaqueInsideExpandBody(t *testing.T) {
-	lines := []string{
+	lines := make([]string, 0, 10)
+	lines = append(lines,
 		"%global helper %{expand:",
 		"%%{",
 		"}",
@@ -1129,7 +1130,7 @@ func TestTreeEditKeepsEscapedBracedMacrosOpaqueInsideExpandBody(t *testing.T) {
 		"}",
 		"%build",
 		"echo %{helper}",
-	}
+	)
 	specification := newTreeAPISpec(lines)
 
 	err := specification.mutateTree(func(tree *specTree) error {

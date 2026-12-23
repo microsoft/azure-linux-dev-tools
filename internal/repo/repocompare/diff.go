@@ -447,6 +447,7 @@ func architecturesDiffer(left, right []Package) bool {
 
 func archesByVersionAndKind(packages []Package) map[string][]string {
 	sets := make(map[string]map[string]struct{})
+
 	for _, pkg := range packages {
 		key := pkg.EVR() + "\x00" + string(pkg.Kind)
 		if sets[key] == nil {

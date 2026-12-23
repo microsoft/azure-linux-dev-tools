@@ -28,14 +28,14 @@ exposing selected commands as tools that can be invoked by AI coding agents
 and other MCP clients.`,
 		Example: `  # Start the MCP server
   azldev advanced mcp`,
-		RunE: (func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			env, err := azldev.GetEnvFromCommand(cmd)
 			if err != nil {
 				return fmt.Errorf("failed to get command environment:\n%w", err)
 			}
 
 			return mcp.RunMCPServer(env, cmd)
-		}),
+		},
 	}
 
 	return cmd

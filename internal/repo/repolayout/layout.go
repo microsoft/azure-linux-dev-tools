@@ -76,7 +76,12 @@ func ExpandTemplate(
 	prefix, templateName string,
 	tmpl projectconfig.RpmRepoSetTemplate,
 	arches []string,
-) []InputRepo {
+) ([]InputRepo, error) {
+	base, err := url.Parse(prefix)
+	if err != nil {
+		return nil, fmt.Errorf("invalid repository prefix %#q: %w", prefix, err)
+	}
+
 	out := make([]InputRepo, 0, len(tmpl.Subrepos)*len(arches))
 
 	for _, sub := range tmpl.Subrepos {
@@ -84,7 +89,11 @@ func ExpandTemplate(
 
 		if strings.Contains(sub.Subpath, basearchPlaceholder) {
 			for _, arch := range arches {
-				joined, _ := url.JoinPath(prefix, strings.ReplaceAll(sub.Subpath, basearchPlaceholder, arch))
+				joined, err := joinRepoSubpath(base, SubstituteBasearch(sub.Subpath, arch))
+				if err != nil {
+					return nil, fmt.Errorf("sub-repo %#q for arch %#q: %w", sub.Name, arch, err)
+				}
+
 				out = append(out, InputRepo{
 					TemplateName: templateName,
 					SubrepoName:  sub.Name,
@@ -97,7 +106,11 @@ func ExpandTemplate(
 			continue
 		}
 
-		joined, _ := url.JoinPath(prefix, sub.Subpath)
+		joined, err := joinRepoSubpath(base, sub.Subpath)
+		if err != nil {
+			return nil, fmt.Errorf("sub-repo %#q: %w", sub.Name, err)
+		}
+
 		out = append(out, InputRepo{
 			TemplateName: templateName,
 			SubrepoName:  sub.Name,
@@ -106,7 +119,38 @@ func ExpandTemplate(
 		})
 	}
 
-	return out
+	return out, nil
+}
+
+func joinRepoSubpath(base *url.URL, subpath string) (string, error) {
+	if subpath == "" || strings.HasPrefix(subpath, "/") {
+		return "", fmt.Errorf("subpath %#q must be nonempty and relative", subpath)
+	}
+
+	joined := base
+
+	for segment := range strings.SplitSeq(subpath, "/") {
+		if segment == "" {
+			continue
+		}
+
+		decoded, err := url.PathUnescape(segment)
+		if err != nil {
+			return "", fmt.Errorf("invalid path segment %#q: %w", segment, err)
+		}
+
+		if decoded == ".." || strings.ContainsAny(decoded, "/\\") {
+			return "", fmt.Errorf("invalid path segment %#q in subpath %#q", segment, subpath)
+		}
+
+		joined = joined.JoinPath(url.PathEscape(decoded))
+	}
+
+	if strings.HasSuffix(subpath, "/") {
+		joined = joined.JoinPath("/")
+	}
+
+	return joined.String(), nil
 }
 
 // DedupInputRepos drops duplicate entries by URL while preserving order.

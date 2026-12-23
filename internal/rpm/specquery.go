@@ -101,7 +101,7 @@ func (q *SpecQuerier) composeRpmspecCmdline(specPath string) (result []string) {
 	specDirPath := filepath.Dir(specPath)
 
 	// Compose command. Set up some fixed defines. Later we'll add the user-defined ones.
-	result = []string{
+	fixedArgs := [...]string{
 		"rpmspec",
 		"-q",
 		"--srpm",
@@ -111,6 +111,12 @@ func (q *SpecQuerier) composeRpmspecCmdline(specPath string) (result []string) {
 		"--queryformat",
 		SrpmQueryFormat,
 	}
+
+	const argsPerOption = 2
+
+	optionCount := len(q.buildOptions.With) + len(q.buildOptions.Without) + len(q.buildOptions.Defines)
+	result = make([]string, 0, len(fixedArgs)+argsPerOption*optionCount+1)
+	result = append(result, fixedArgs[:]...)
 
 	for _, name := range q.buildOptions.With {
 		result = append(result, "--with", name)

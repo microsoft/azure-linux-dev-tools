@@ -57,12 +57,13 @@ func TestExpandTemplate(t *testing.T) {
 	tmpl, err := repolayout.ResolveTemplate(sampleTemplates(), defaultconfigs.DefaultRpmRepoSetTemplateName)
 	require.NoError(t, err)
 
-	repos := repolayout.ExpandTemplate(
+	repos, err := repolayout.ExpandTemplate(
 		"https://example.com/prefix/",
 		defaultconfigs.DefaultRpmRepoSetTemplateName,
 		tmpl,
 		[]string{"x86_64", "aarch64"},
 	)
+	require.NoError(t, err)
 
 	// 2 channels x (2 per-arch binary + 2 per-arch debug + 1 source) = 10.
 	require.Len(t, repos, 10)
@@ -100,6 +101,39 @@ func TestExpandTemplate(t *testing.T) {
 	}
 
 	assert.True(t, foundSource, "expected base-src row")
+}
+
+func TestExpandTemplateSubpath(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		path string
+		want string
+	}{
+		{path: "updates/release%20candidate/", want: "https://example.com/prefix/updates/release%20candidate/"},
+		{path: "../updates"},
+		{path: "updates/%2e%2e"},
+		{path: "updates%2Fstable"},
+	} {
+		t.Run(testCase.path, func(t *testing.T) {
+			t.Parallel()
+
+			tmpl := projectconfig.RpmRepoSetTemplate{
+				Subrepos: []projectconfig.SubrepoSpec{{Name: "updates", Subpath: testCase.path}},
+			}
+
+			repos, err := repolayout.ExpandTemplate("https://example.com/prefix/", "test", tmpl, nil)
+			if testCase.want == "" {
+				require.Error(t, err)
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, repos, 1)
+			assert.Equal(t, testCase.want, repos[0].URL)
+		})
+	}
 }
 
 func TestDedupInputRepos(t *testing.T) {

@@ -75,7 +75,7 @@ func (p *dynamicTestProject) Serialize(t *testing.T, projectDir string) {
 		require.NoError(t, os.MkdirAll(destDirPath, fileperms.PublicDir))
 
 		// Write out the file.
-		require.NoError(t, os.WriteFile(destFilePath, fileContent, fileperms.PublicFile))
+		require.NoError(t, os.WriteFile(destFilePath, fileContent, fileperms.PrivateFile))
 	}
 
 	// Initialize a git repo if requested.

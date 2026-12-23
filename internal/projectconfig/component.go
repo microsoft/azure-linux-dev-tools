@@ -270,7 +270,7 @@ func (g ComponentGroupConfig) WithAbsolutePaths(referenceDir string) ComponentGr
 		result.ExcludedPathPatterns[i] = makeAbsolute(referenceDir, result.ExcludedPathPatterns[i])
 	}
 
-	result.DefaultComponentConfig = *(result.DefaultComponentConfig.WithAbsolutePaths(referenceDir))
+	result.DefaultComponentConfig = *result.DefaultComponentConfig.WithAbsolutePaths(referenceDir)
 
 	return result
 }

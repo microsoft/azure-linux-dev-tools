@@ -59,7 +59,10 @@ func TestStdioServerServesToolsDuringSubscription(t *testing.T) {
 		closePipes()
 
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil && !errors.Is(err, ctx.Err()) && !errors.Is(err, io.ErrClosedPipe) {
+				t.Errorf("stdio server stopped with an error: %v", err)
+			}
 		case <-time.After(5 * time.Second):
 			t.Error("stdio server did not stop after cancellation")
 		}
