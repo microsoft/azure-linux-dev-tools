@@ -15,14 +15,14 @@ require (
 	github.com/cavaliergopher/rpm v1.3.0
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/gum v0.17.1
-	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/containerd/errdefs v1.0.0
 	github.com/creachadair/tomledit v0.0.29
 	github.com/fatih/color v1.19.0
 	github.com/gkampitakis/go-snaps v0.5.26
 	github.com/go-git/go-billy/v6 v6.0.0-beta.1
-	github.com/go-git/go-git/v6 v6.0.0-beta.1
+	github.com/go-git/go-git/v6 v6.0.0-beta.2
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/google/renameio v1.0.1
 	github.com/google/uuid v1.6.0
