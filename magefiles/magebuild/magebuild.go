@@ -202,7 +202,9 @@ func testData() error {
 		return mageutil.PrintAndReturnError(errorText, ErrCoverage, err)
 	}
 
-	args := []string{"test", "-covermode=atomic", "-coverprofile=" + outPath}
+	fixedArgs := [...]string{"test", "-covermode=atomic", "-coverprofile=" + outPath}
+	args := make([]string, 0, len(fixedArgs)+len(packages))
+	args = append(args, fixedArgs[:]...)
 	args = append(args, packages...)
 
 	output, err := sh.Output(mg.GoCmd(), args...)
@@ -252,7 +254,9 @@ func testGocovIntermediateData() error {
 		return mageutil.PrintAndReturnError(errorText, ErrCoverage, err)
 	}
 
-	args := []string{"test", "-covermode=atomic"}
+	fixedArgs := [...]string{"test", "-covermode=atomic"}
+	args := make([]string, 0, len(fixedArgs)+len(packages))
+	args = append(args, fixedArgs[:]...)
 	args = append(args, packages...)
 
 	var cmdAbsPath string

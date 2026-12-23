@@ -11,7 +11,7 @@ import (
 // Returns given type if not a pointer type; otherwise unwraps all levels of
 // pointer indirection and yields the outermost non-pointer type within.
 func unwrapPointersFromType(typ reflect.Type) reflect.Type {
-	for typ.Kind() == reflect.Ptr {
+	for typ.Kind() == reflect.Pointer {
 		typ = typ.Elem()
 	}
 
@@ -21,7 +21,7 @@ func unwrapPointersFromType(typ reflect.Type) reflect.Type {
 // Returns given value if not a pointer value; otherwise unwraps all levels of
 // pointer indirection and yields the inner value. Stops at the first nil pointer.
 func unwrapPointersFromValue(value reflect.Value) reflect.Value {
-	for value.Kind() == reflect.Ptr && !value.IsZero() {
+	for value.Kind() == reflect.Pointer && !value.IsZero() {
 		value = value.Elem()
 	}
 

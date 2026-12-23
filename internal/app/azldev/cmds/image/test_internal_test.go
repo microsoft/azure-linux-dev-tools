@@ -44,6 +44,7 @@ func TestResolveImageTestsToRun_NoWarnWhenOnlyNewTestsPresent(t *testing.T) {
 	var buf bytes.Buffer
 
 	prev := slog.Default()
+
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
 	t.Cleanup(func() { slog.SetDefault(prev) })

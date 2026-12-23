@@ -135,6 +135,7 @@ func TestCollectTMTJUnitUnreadableDirectories(t *testing.T) {
 			var warnings strings.Builder
 
 			prev := slog.Default()
+
 			slog.SetDefault(slog.New(slog.NewTextHandler(&warnings, nil)))
 			t.Cleanup(func() { slog.SetDefault(prev) })
 
@@ -227,6 +228,7 @@ func TestRemoteTMTRunUsesPrivateHostDirAndCopiesNativeArtifacts(t *testing.T) {
 			var log strings.Builder
 
 			previousLogger := slog.Default()
+
 			slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 			t.Cleanup(func() { slog.SetDefault(previousLogger) })
 

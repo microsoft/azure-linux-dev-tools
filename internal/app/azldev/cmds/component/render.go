@@ -500,7 +500,9 @@ func parallelPrepare(
 	prepared := make([]*preparedComponent, 0, len(comps))
 	detector := newRenderMessageDetector(env)
 
-	for idx, result := range parmapResults {
+	for idx := range results {
+		result := parmapResults[idx]
+
 		switch {
 		case result.Cancelled:
 			// Worker never started — ctx ended before parmap reached it.

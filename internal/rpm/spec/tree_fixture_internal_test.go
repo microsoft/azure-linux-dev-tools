@@ -87,7 +87,9 @@ func fixtureLines(t *testing.T, name string) []string {
 }
 
 func syntheticTreeLines(branches int) []string {
-	lines := []string{"Name: synthetic"}
+	lines := make([]string, 0, 3+7*branches)
+
+	lines = append(lines, "Name: synthetic")
 	for branch := range branches {
 		lines = append(lines,
 			"%if "+strconv.Itoa(branch%2),
