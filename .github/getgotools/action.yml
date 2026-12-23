@@ -8,6 +8,13 @@ runs:
       with:
         go-version-file: "go.mod"
 
+    # setup-go pins GOTOOLCHAIN=local, but tool modules under tools/ may require a
+    # newer Go than the root module. Let the go command fetch the toolchain they
+    # declare, matching the default local developer behavior.
+    - name: Allow per-module Go toolchain selection
+      shell: bash
+      run: echo "GOTOOLCHAIN=auto" >> "$GITHUB_ENV"
+
     - name: Build and install mage
       shell: bash
       run: |
