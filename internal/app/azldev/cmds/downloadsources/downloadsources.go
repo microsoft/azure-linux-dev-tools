@@ -24,6 +24,7 @@ type DownloadSourcesOptions struct {
 	OutputDir           string
 	LookasideBaseURIs   []string
 	ComponentName       string
+	SkipFilenames       []string // Payloads acquired separately by the caller.
 	LookasideDownloader fedorasource.FedoraSourceDownloader
 }
 
@@ -133,7 +134,7 @@ func DownloadSources(env *azldev.Env, options *DownloadSourcesOptions) error {
 		slog.Info("Trying lookaside base URI", "uri", uri)
 
 		uriErr := lookasideDownloader.ExtractSourcesFromRepo(
-			env, options.Directory, packageName, uri, nil, extractOpts...,
+			env, options.Directory, packageName, uri, options.SkipFilenames, extractOpts...,
 		)
 		if uriErr == nil {
 			downloadErr = nil

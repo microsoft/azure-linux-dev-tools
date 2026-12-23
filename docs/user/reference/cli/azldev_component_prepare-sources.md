@@ -60,7 +60,7 @@ azldev component prepare-sources [flags]
       --rpmdev-bumpspec[=true|false]        Use rpmdev-bumpspec instead of the legacy static release calculation
       --skip-lock-validation[=true|false]   skip lock file consistency checks
       --skip-overlays[=true|false]          skip applying overlays to prepared sources
-      --skip-sources[=true|false]           skip downloading fetched sources when preparing the package (useful to extract dist-git metadata when source files are not needed)
+      --skip-sources[=true|false]           skip downloading or generating source payloads; use configured hashes for dist-git metadata
   -s, --spec-path stringArray               Spec path
       --without-git[=true|false]            Exclude Git metadata from prepared output (locked components also skip synthetic dist-git creation)
 ```

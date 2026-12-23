@@ -62,7 +62,7 @@ func prepareLocklessSources(
 		return err
 	}
 
-	preparer, err := newSourcePreparer(sourceManager, env.FS(), env, env,
+	preparer, err := newSourcePreparer(env, sourceManager, nil,
 		locklessSourcePreparerOptions(env, distro, options)...)
 	if err != nil {
 		return fmt.Errorf("creating source preparer for %#q:\n%w", component.GetName(), err)
