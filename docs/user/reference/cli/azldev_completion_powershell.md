@@ -34,6 +34,8 @@ azldev completion powershell [flags]
       --color mode                       output colorization mode {always, auto, never} (default auto)
       --concurrency int                  base concurrency limit (default: number of logical CPUs; minimum 1)
       --config-file stringArray          additional TOML config file(s) to merge (may be repeated)
+      --default-distro string            override project.default-distro.name
+      --default-distro-version string    override project.default-distro.version
   -n, --dry-run[=true|false]             dry run only (do not take action)
       --network-retries int              maximum number of attempts for network operations (minimum 1) (default 3)
       --no-default-config[=true|false]   disable default configuration

@@ -44,6 +44,16 @@
        "description": "additional TOML config file(s) to merge (may be repeated)",
        "type": "string"
       },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
+       "type": "string"
+      },
       "dry-run": {
        "default": false,
        "description": "dry run only (do not take action)",
@@ -160,6 +170,16 @@
        "description": "additional TOML config file(s) to merge (may be repeated)",
        "type": "string"
       },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
+       "type": "string"
+      },
       "dry-run": {
        "default": false,
        "description": "dry run only (do not take action)",
@@ -267,6 +287,16 @@
       },
       "config-file": {
        "description": "additional TOML config file(s) to merge (may be repeated)",
+       "type": "string"
+      },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
        "type": "string"
       },
       "dry-run": {
@@ -378,6 +408,16 @@
        "description": "additional TOML config file(s) to merge (may be repeated)",
        "type": "string"
       },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
+       "type": "string"
+      },
       "dry-run": {
        "default": false,
        "description": "dry run only (do not take action)",
@@ -482,6 +522,16 @@
        "description": "additional TOML config file(s) to merge (may be repeated)",
        "type": "string"
       },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
+       "type": "string"
+      },
       "dry-run": {
        "default": false,
        "description": "dry run only (do not take action)",
@@ -583,6 +633,16 @@
        "description": "additional TOML config file(s) to merge (may be repeated)",
        "type": "string"
       },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
+       "type": "string"
+      },
       "dry-run": {
        "default": false,
        "description": "dry run only (do not take action)",
@@ -665,6 +725,16 @@
        "description": "additional TOML config file(s) to merge (may be repeated)",
        "type": "string"
       },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
+       "type": "string"
+      },
       "dry-run": {
        "default": false,
        "description": "dry run only (do not take action)",
@@ -741,6 +811,16 @@
       },
       "config-file": {
        "description": "additional TOML config file(s) to merge (may be repeated)",
+       "type": "string"
+      },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
        "type": "string"
       },
       "dry-run": {
@@ -824,6 +904,16 @@
       },
       "config-file": {
        "description": "additional TOML config file(s) to merge (may be repeated)",
+       "type": "string"
+      },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
        "type": "string"
       },
       "dry-run": {
@@ -921,6 +1011,16 @@
        "description": "additional TOML config file(s) to merge (may be repeated)",
        "type": "string"
       },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
+       "type": "string"
+      },
       "dry-run": {
        "default": false,
        "description": "dry run only (do not take action)",
@@ -1002,6 +1102,16 @@
       },
       "config-file": {
        "description": "additional TOML config file(s) to merge (may be repeated)",
+       "type": "string"
+      },
+      "default-distro": {
+       "default": "",
+       "description": "override project.default-distro.name",
+       "type": "string"
+      },
+      "default-distro-version": {
+       "default": "",
+       "description": "override project.default-distro.version",
        "type": "string"
       },
       "dry-run": {
