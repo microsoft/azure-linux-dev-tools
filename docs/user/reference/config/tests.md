@@ -2,8 +2,8 @@
 
 The `[tests]` and `[test-groups]` sections declare framework-agnostic test
 metadata that components and images can target by name. Each test entry
-binds a single test (a pytest run, a LISA case, or a TMT plan)
-to a named identifier; each group entry bundles tests (and
+binds a single test (a pytest run, a LISA case, a TMT plan, or an Azure
+DevOps pipeline) to a named identifier; each group entry bundles tests (and
 named references) under one name so callers can reference a curated set
 without enumerating every member.
 
@@ -11,13 +11,13 @@ without enumerating every member.
 
 Each entry under `[tests.<name>]` describes one configuration of one
 runner. Framework-specific options live in a typed subtable
-(`pytest`, `lisa`, `tmt`). azldev validates the fields it consumes for local
+(`pytest`, `lisa`, `tmt`, `ado-pipeline`). azldev validates the fields it consumes for local
 execution; other framework-specific fields are passed through so frameworks
 can evolve independently.
 
 | Field | TOML Key | Type | Required | Description |
 |-------|----------|------|----------|-------------|
-| Type | `type` | string | Yes | Test framework: `pytest`, `lisa`, or `tmt` |
+| Type | `type` | string | Yes | Test framework: `pytest`, `lisa`, `tmt`, or `ado-pipeline` |
 | Description | `description` | string | No | Human-readable description |
 | Kind | `kind` | string | No | Test kind hint: `functional` or `performance` |
 | Long running | `long-running` | boolean | No | Hints that this test may run for hours |
@@ -26,9 +26,38 @@ can evolve independently.
 | Lisa | `lisa` | table | When `type = "lisa"` | LISA-specific configuration (see [LISA fields](#lisa-fields)) |
 | Tmt | `tmt` | table | When `type = "tmt"` | TMT plan configuration (see [TMT fields](#tmt-fields)) |
 | Pytest | `pytest` | table | When `type = "pytest"` | pytest-specific configuration (see [Pytest fields](#pytest-fields)) |
+| ADO pipeline | `ado-pipeline` | table | No | Only for `type = "ado-pipeline"`: pipeline repository ref and/or commit (see [Azure DevOps pipeline tests](#azure-devops-pipeline-tests)) |
 
-Exactly one framework subtable must be present, and it must match `type`; the
-other two must be absent (the loader rejects a missing or mismatched subtable).
+Only the subtable matching `type` may be present; the loader rejects a
+subtable for any other type. The `pytest`, `lisa`, and `tmt` subtables are
+required for their types, while `ado-pipeline` is optional.
+
+### Azure DevOps Pipeline Tests
+
+A `type = "ado-pipeline"` test is metadata-only: external orchestration runs
+it by queuing an Azure DevOps pipeline, which it selects by the test's name.
+`azldev image test` cannot run it locally.
+
+The optional `[tests.<name>.ado-pipeline]` subtable requests which revision of
+the pipeline's repository to run. The orchestrator decides whether to honor it
+(for example, only refs on its allow-list), and uses its own configured ref
+when the subtable is omitted.
+
+| Field | TOML Key | Type | Description |
+|-------|----------|------|-------------|
+| Ref | `ref` | string | Branch or tag to run, as a full `refs/heads/` or `refs/tags/` ref. Without `commit`, the pipeline runs the ref's latest commit. |
+| Commit | `commit` | string | Full 40-character hex commit SHA to run. |
+
+```toml
+[tests.image-smoke]
+type                  = "ado-pipeline"
+description           = "Image smoke validation run by an Azure DevOps pipeline"
+kind                  = "functional"
+required-capabilities = ["machine-bootable"]
+
+[tests.image-smoke.ado-pipeline]
+ref = "refs/heads/main"
+```
 
 ### LISA Fields
 

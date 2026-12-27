@@ -1523,6 +1523,11 @@
                   "required": [
                     "tmt"
                   ]
+                },
+                {
+                  "required": [
+                    "ado-pipeline"
+                  ]
                 }
               ]
             },
@@ -1550,6 +1555,11 @@
                 {
                   "required": [
                     "tmt"
+                  ]
+                },
+                {
+                  "required": [
+                    "ado-pipeline"
                   ]
                 }
               ]
@@ -1579,12 +1589,47 @@
                   "required": [
                     "lisa"
                   ]
+                },
+                {
+                  "required": [
+                    "ado-pipeline"
+                  ]
                 }
               ]
             },
             "required": [
               "tmt"
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ado-pipeline"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "pytest"
+                  ]
+                },
+                {
+                  "required": [
+                    "lisa"
+                  ]
+                },
+                {
+                  "required": [
+                    "tmt"
+                  ]
+                }
+              ]
+            }
           }
         }
       ],
@@ -1594,7 +1639,8 @@
           "enum": [
             "pytest",
             "lisa",
-            "tmt"
+            "tmt",
+            "ado-pipeline"
           ],
           "title": "Type",
           "description": "Test framework type"
@@ -1645,6 +1691,23 @@
           "type": "object",
           "title": "Pytest config",
           "description": "pytest-specific configuration"
+        },
+        "ado-pipeline": {
+          "properties": {
+            "ref": {
+              "type": "string",
+              "pattern": "^refs/(heads|tags)/\\S*[^/\\s]$",
+              "description": "Pipeline repository ref: a 'refs/heads/' or 'refs/tags/' ref"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{40}$",
+              "description": "Pipeline repository commit (full hex SHA)"
+            }
+          },
+          "type": "object",
+          "title": "Azure DevOps pipeline config",
+          "description": "Azure DevOps pipeline repository ref and/or commit for an ado-pipeline test"
         }
       },
       "additionalProperties": false,

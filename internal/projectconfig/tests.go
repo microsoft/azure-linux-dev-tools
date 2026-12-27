@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/invopop/jsonschema"
 	orderedmap "github.com/pb33f/ordered-map/v2"
@@ -84,9 +85,16 @@ func (k TestKind) IsValid() bool {
 	}
 }
 
-func orderedMapWithConst(key string, value any) *orderedmap.OrderedMap[string, *jsonschema.Schema] {
+// TestTypeADOPipeline is a metadata-only test type run by external orchestration
+// as an Azure DevOps pipeline that it maps from the test name. Its optional
+// [TestDefinition.ADOPipeline] subtable selects the pipeline repository ref or
+// commit; the orchestrator decides whether to honor it.
+const TestTypeADOPipeline = "ado-pipeline"
+
+// typeConstProperties returns schema properties that match a test definition's 'type'.
+func typeConstProperties(testType string) *orderedmap.OrderedMap[string, *jsonschema.Schema] {
 	m := orderedmap.New[string, *jsonschema.Schema]()
-	m.Set(key, &jsonschema.Schema{Const: value})
+	m.Set("type", &jsonschema.Schema{Const: testType})
 
 	return m
 }
@@ -100,7 +108,7 @@ type TestDefinition struct {
 	// closed enum in the schema tag at the schema layer. [TestDefinition.Validate]
 	// rejects unknown values at load time; the schema enum and Validate should be
 	// kept in sync.
-	Type string `toml:"type" json:"type" jsonschema:"required,title=Type,description=Test framework type,enum=pytest,enum=lisa,enum=tmt"`
+	Type string `toml:"type" json:"type" jsonschema:"required,title=Type,description=Test framework type,enum=pytest,enum=lisa,enum=tmt,enum=ado-pipeline"`
 
 	// Human-readable description.
 	Description string `toml:"description,omitempty" json:"description,omitempty" jsonschema:"title=Description,description=Description of this test"`
@@ -125,6 +133,10 @@ type TestDefinition struct {
 	Lisa   map[string]any `toml:"lisa,omitempty"   json:"lisa,omitempty"   jsonschema:"title=LISA config,description=LISA-specific configuration"`
 	Tmt    map[string]any `toml:"tmt,omitempty"    json:"tmt,omitempty"    jsonschema:"title=TMT config,description=TMT-specific configuration"`
 	Pytest map[string]any `toml:"pytest,omitempty" json:"pytest,omitempty" jsonschema:"title=Pytest config,description=pytest-specific configuration"`
+
+	// ADOPipeline optionally selects the Azure DevOps pipeline repository 'ref'
+	// and/or 'commit' for a [TestTypeADOPipeline] test.
+	ADOPipeline map[string]any `toml:"ado-pipeline,omitempty" json:"adoPipeline,omitempty" jsonschema:"title=Azure DevOps pipeline config,description=Azure DevOps pipeline repository ref and/or commit for an ado-pipeline test"`
 
 	// dir is the directory of the config file that defined this test. It is not
 	// serialized (so 'azldev config dump' is unaffected) and is populated during
@@ -405,6 +417,7 @@ func (inline *ComponentTMTConfig) testDefinition(name string) (TestDefinition, e
 }
 
 // Validate checks that exactly one framework subtable is set and it matches Type.
+// [TestTypeADOPipeline] tests take only an optional 'ado-pipeline' subtable.
 func (t TestDefinition) Validate(testName string) error {
 	if t.Type == "" {
 		return fmt.Errorf("%w: test %#q is missing required field 'type'", ErrMissingTestField, testName)
@@ -420,9 +433,11 @@ func (t TestDefinition) Validate(testName string) error {
 	}
 
 	typeRules := map[string]testTypeRule{
-		"pytest": {required: "pytest", disallowed: []string{"lisa", "tmt"}},
-		"lisa":   {required: "lisa", disallowed: []string{"pytest", "tmt"}},
-		"tmt":    {required: "tmt", disallowed: []string{"pytest", "lisa"}},
+		"pytest": {required: "pytest", disallowed: []string{"lisa", "tmt", "ado-pipeline"}},
+		"lisa":   {required: "lisa", disallowed: []string{"pytest", "tmt", "ado-pipeline"}},
+		"tmt":    {required: "tmt", disallowed: []string{"pytest", "lisa", "ado-pipeline"}},
+
+		TestTypeADOPipeline: {disallowed: []string{"pytest", "lisa", "tmt"}},
 	}
 
 	rule, ok := typeRules[t.Type]
@@ -431,12 +446,13 @@ func (t TestDefinition) Validate(testName string) error {
 	}
 
 	subtablePresence := map[string]bool{
-		"pytest": t.Pytest != nil,
-		"lisa":   t.Lisa != nil,
-		"tmt":    t.Tmt != nil,
+		"pytest":       t.Pytest != nil,
+		"lisa":         t.Lisa != nil,
+		"tmt":          t.Tmt != nil,
+		"ado-pipeline": t.ADOPipeline != nil,
 	}
 
-	if !subtablePresence[rule.required] {
+	if rule.required != "" && !subtablePresence[rule.required] {
 		return fmt.Errorf(
 			"%w: test %#q of type %#q requires a [%s] subtable",
 			ErrMissingTestField,
@@ -458,25 +474,64 @@ func (t TestDefinition) Validate(testName string) error {
 		}
 	}
 
-	if t.Type == "lisa" {
-		if err := validateLisaSelection(t.Lisa, testName); err != nil {
-			return err
-		}
-	}
+	return t.validateFrameworkSubtable(testName)
+}
 
-	if t.Type == "tmt" {
-		if err := validateTmtConfig(t.Tmt, testName); err != nil {
-			return err
-		}
-	}
-
-	if t.Type == "pytest" {
-		if err := validatePytestConfig(t.Pytest, testName); err != nil {
-			return err
+// validateFrameworkSubtable checks the contents of the subtable that matches [TestDefinition.Type].
+func (t TestDefinition) validateFrameworkSubtable(testName string) error {
+	switch t.Type {
+	case "lisa":
+		return validateLisaSelection(t.Lisa, testName)
+	case "tmt":
+		return validateTmtConfig(t.Tmt, testName)
+	case "pytest":
+		return validatePytestConfig(t.Pytest, testName)
+	case TestTypeADOPipeline:
+		if t.ADOPipeline != nil {
+			return validateADOPipelineConfig(t.ADOPipeline, testName)
 		}
 	}
 
 	return nil
+}
+
+// validateADOPipelineConfig checks a [tests.X.ado-pipeline] subtable's optional
+// 'ref' (a 'refs/heads/' or 'refs/tags/' ref) and 'commit' (a full hex commit SHA).
+func validateADOPipelineConfig(adoPipeline map[string]any, testName string) error {
+	if rawRef, hasRef := adoPipeline["ref"]; hasRef {
+		ref, ok := rawRef.(string)
+		if !ok || !isBranchOrTagRef(ref) {
+			return fmt.Errorf(
+				"%w: test %#q ado-pipeline.ref must be a 'refs/heads/' or 'refs/tags/' ref",
+				ErrInvalidADOPipelineConfig, testName,
+			)
+		}
+	}
+
+	if rawCommit, hasCommit := adoPipeline["commit"]; hasCommit {
+		commit, ok := rawCommit.(string)
+		if !ok {
+			return fmt.Errorf("%w: test %#q ado-pipeline.commit must be a string",
+				ErrInvalidADOPipelineConfig, testName)
+		}
+
+		if err := validateCommitSHA(commit); err != nil {
+			return fmt.Errorf("%w: test %#q ado-pipeline.commit:\n%w", ErrInvalidADOPipelineConfig, testName, err)
+		}
+	}
+
+	return nil
+}
+
+func isBranchOrTagRef(ref string) bool {
+	for _, prefix := range []string{"refs/heads/", "refs/tags/"} {
+		name, ok := strings.CutPrefix(ref, prefix)
+		if ok {
+			return name != "" && !strings.HasSuffix(name, "/") && !strings.ContainsFunc(name, unicode.IsSpace)
+		}
+	}
+
+	return false
 }
 
 // validatePytestConfig checks that a [tests.X.pytest] subtable sets both
@@ -866,7 +921,7 @@ func isNonEmptyString(value any) bool {
 }
 
 // JSONSchemaExtend tightens [TestDefinition] so the framework-specific subtable
-// must match the declared type.
+// must match the declared type, and the 'ado-pipeline' fields match load-time validation.
 func (TestDefinition) JSONSchemaExtend(schema *jsonschema.Schema) {
 	if schema == nil {
 		return
@@ -877,6 +932,7 @@ func (TestDefinition) JSONSchemaExtend(schema *jsonschema.Schema) {
 		Not: &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
 			{Required: []string{"lisa"}},
 			{Required: []string{"tmt"}},
+			{Required: []string{"ado-pipeline"}},
 		}},
 	}
 
@@ -885,6 +941,7 @@ func (TestDefinition) JSONSchemaExtend(schema *jsonschema.Schema) {
 		Not: &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
 			{Required: []string{"pytest"}},
 			{Required: []string{"tmt"}},
+			{Required: []string{"ado-pipeline"}},
 		}},
 	}
 
@@ -893,14 +950,45 @@ func (TestDefinition) JSONSchemaExtend(schema *jsonschema.Schema) {
 		Not: &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
 			{Required: []string{"pytest"}},
 			{Required: []string{"lisa"}},
+			{Required: []string{"ado-pipeline"}},
+		}},
+	}
+
+	onlyADOPipeline := &jsonschema.Schema{
+		Not: &jsonschema.Schema{AnyOf: []*jsonschema.Schema{
+			{Required: []string{"pytest"}},
+			{Required: []string{"lisa"}},
+			{Required: []string{"tmt"}},
 		}},
 	}
 
 	schema.AllOf = append(schema.AllOf,
-		&jsonschema.Schema{If: &jsonschema.Schema{Properties: orderedMapWithConst("type", "pytest")}, Then: onlyPytest},
-		&jsonschema.Schema{If: &jsonschema.Schema{Properties: orderedMapWithConst("type", "lisa")}, Then: onlyLisa},
-		&jsonschema.Schema{If: &jsonschema.Schema{Properties: orderedMapWithConst("type", "tmt")}, Then: onlyTmt},
+		&jsonschema.Schema{If: &jsonschema.Schema{Properties: typeConstProperties("pytest")}, Then: onlyPytest},
+		&jsonschema.Schema{If: &jsonschema.Schema{Properties: typeConstProperties("lisa")}, Then: onlyLisa},
+		&jsonschema.Schema{If: &jsonschema.Schema{Properties: typeConstProperties("tmt")}, Then: onlyTmt},
+		&jsonschema.Schema{
+			If:   &jsonschema.Schema{Properties: typeConstProperties(TestTypeADOPipeline)},
+			Then: onlyADOPipeline,
+		},
 	)
+
+	if schema.Properties == nil {
+		return
+	}
+
+	if adoPipeline, ok := schema.Properties.Get("ado-pipeline"); ok && adoPipeline != nil {
+		adoPipeline.Properties = orderedmap.New[string, *jsonschema.Schema]()
+		adoPipeline.Properties.Set("ref", &jsonschema.Schema{
+			Type:        "string",
+			Pattern:     `^refs/(heads|tags)/\S*[^/\s]$`,
+			Description: "Pipeline repository ref: a 'refs/heads/' or 'refs/tags/' ref",
+		})
+		adoPipeline.Properties.Set("commit", &jsonschema.Schema{
+			Type:        "string",
+			Pattern:     "^[0-9a-fA-F]{40}$",
+			Description: "Pipeline repository commit (full hex SHA)",
+		})
+	}
 }
 
 // JSONSchemaExtend tightens the generated schema for [TestRef] so editors can
