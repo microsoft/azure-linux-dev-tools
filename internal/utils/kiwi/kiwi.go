@@ -35,6 +35,8 @@ const (
 
 	// ResultFilename is the name of the JSON result file that kiwi-ng produces.
 	ResultFilename = "kiwi.result.json"
+
+	groupReadExecute os.FileMode = 0o050
 )
 
 // RepoSourceType specifies how kiwi-ng interprets the repository source path.
@@ -419,6 +421,10 @@ func (r *Runner) Build(ctx context.Context) error {
 		"output", r.targetDir,
 	)
 
+	if err := r.prepareTargetDir(); err != nil {
+		return err
+	}
+
 	// Run kiwi via sudo.
 	cmd, err := r.cmdFactory.Command(exec.CommandContext(ctx, "sudo", kiwiArgs...))
 	if err != nil {
@@ -434,6 +440,31 @@ func (r *Runner) Build(ctx context.Context) error {
 	err = cmd.Run(ctx)
 	if err != nil {
 		return enhanceKiwiError(err)
+	}
+
+	return nil
+}
+
+func (r *Runner) prepareTargetDir() error {
+	if err := fileutils.MkdirAll(r.fs, r.targetDir); err != nil {
+		return fmt.Errorf("failed to create KIWI target directory %#q:\n%w", r.targetDir, err)
+	}
+
+	info, err := r.fs.Stat(r.targetDir)
+	if err != nil {
+		return fmt.Errorf("failed to inspect KIWI target directory %#q:\n%w", r.targetDir, err)
+	}
+
+	if !info.IsDir() {
+		return fmt.Errorf("KIWI target path %#q is not a directory", r.targetDir)
+	}
+
+	// KIWI runs as root. The setgid bit makes its output inherit this
+	// user-owned directory's group so group-readable result files remain
+	// accessible after the privileged process exits.
+	targetMode := info.Mode() | os.ModeSetgid | groupReadExecute
+	if err := r.fs.Chmod(r.targetDir, targetMode); err != nil {
+		return fmt.Errorf("failed to prepare KIWI target directory %#q:\n%w", r.targetDir, err)
 	}
 
 	return nil

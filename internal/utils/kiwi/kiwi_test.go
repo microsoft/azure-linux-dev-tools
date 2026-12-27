@@ -225,6 +225,10 @@ func TestRunner_Build(t *testing.T) {
 			ctx := testctx.NewCtx()
 			ctx.VerboseValue = testCase.verbose
 
+			if testCase.targetDir != "" {
+				require.NoError(t, fileutils.MkdirAll(ctx.FS(), testCase.targetDir))
+			}
+
 			var capturedArgs []string
 
 			ctx.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
@@ -263,6 +267,12 @@ func TestRunner_Build(t *testing.T) {
 				assert.NotContains(t, capturedArgs, notWantArg,
 					"unexpected argument %q in command args %v", notWantArg, capturedArgs)
 			}
+
+			targetInfo, err := ctx.FS().Stat(testCase.targetDir)
+			require.NoError(t, err)
+			assert.NotZero(t, targetInfo.Mode()&os.ModeSetgid)
+			assert.NotZero(t, targetInfo.Mode()&0o040)
+			assert.NotZero(t, targetInfo.Mode()&0o010)
 		})
 	}
 }
