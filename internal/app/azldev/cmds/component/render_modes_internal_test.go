@@ -134,8 +134,8 @@ func TestLocklessRenderPreservesAllFilesWithoutMock(t *testing.T) {
 		"extras/nested.txt": "unreferenced nested file",
 	}
 
-	original := newSourcePreparer
-	newSourcePreparer = func(
+	original := constructSourcePreparer
+	constructSourcePreparer = func(
 		_ sourceproviders.SourceManager, fs opctx.FS, _ opctx.EventListener, _ opctx.DryRunnable,
 		_ ...sources.PreparerOption,
 	) (sources.SourcePreparer, error) {
@@ -153,7 +153,7 @@ func TestLocklessRenderPreservesAllFilesWithoutMock(t *testing.T) {
 		}, nil
 	}
 
-	t.Cleanup(func() { newSourcePreparer = original })
+	t.Cleanup(func() { constructSourcePreparer = original })
 
 	results, err := RenderComponents(env.Env, &RenderOptions{
 		ComponentFilter: components.ComponentFilter{IncludeAllComponents: true},
@@ -219,8 +219,8 @@ func TestRenderComponentsSelectsLockModeFromFile(t *testing.T) {
 
 			observed := make(map[string]*projectconfig.ComponentLockData)
 			observedErr := errors.New("stop after observing render mode")
-			original := newSourcePreparer
-			newSourcePreparer = func(
+			original := constructSourcePreparer
+			constructSourcePreparer = func(
 				_ sourceproviders.SourceManager, _ opctx.FS, _ opctx.EventListener, _ opctx.DryRunnable,
 				_ ...sources.PreparerOption,
 			) (sources.SourcePreparer, error) {
@@ -235,7 +235,7 @@ func TestRenderComponentsSelectsLockModeFromFile(t *testing.T) {
 				}, nil
 			}
 
-			t.Cleanup(func() { newSourcePreparer = original })
+			t.Cleanup(func() { constructSourcePreparer = original })
 
 			results, err := RenderComponents(env.Env, &RenderOptions{
 				ComponentFilter:   components.ComponentFilter{IncludeAllComponents: true},

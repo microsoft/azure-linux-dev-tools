@@ -557,15 +557,15 @@ func TestWriteFailureMarkers_LocklessPreservesOutput(t *testing.T) {
 }
 
 func TestPrepareOneComponent_LocklessFailurePreservesOutput(t *testing.T) {
-	original := newSourcePreparer
-	newSourcePreparer = func(
+	original := constructSourcePreparer
+	constructSourcePreparer = func(
 		_ sourceproviders.SourceManager, _ opctx.FS, _ opctx.EventListener, _ opctx.DryRunnable,
 		_ ...sources.PreparerOption,
 	) (sources.SourcePreparer, error) {
 		return nil, errors.New("injected source preparation failure")
 	}
 
-	t.Cleanup(func() { newSourcePreparer = original })
+	t.Cleanup(func() { constructSourcePreparer = original })
 
 	for _, existing := range []bool{false, true} {
 		t.Run(strconv.FormatBool(existing), func(t *testing.T) {

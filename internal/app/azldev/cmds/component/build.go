@@ -374,6 +374,7 @@ func buildComponent(
 	}, &err)
 
 	var preparerOpts []sources.PreparerOption
+
 	if !options.WithoutGitRepo {
 		preparerOpts = append(preparerOpts, gitRepoPreparerOptions(env, distro, component.GetName())...)
 	}
@@ -384,14 +385,13 @@ func buildComponent(
 	}
 
 	preparerOpts = append(preparerOpts,
-		sources.WithUpstreamProvenance(sources.FedoraDistTag(distro.Ref.Name, distro.Version.ReleaseVer)))
-
-	preparerOpts = append(preparerOpts, sources.WithMockProcessor(mockProcessor))
-
-	sourcePreparer, err := newSourcePreparer(sourceManager, env.FS(), env, env, append(
-		preparerOpts,
+		sources.WithUpstreamProvenance(sources.FedoraDistTag(distro.Ref.Name, distro.Version.ReleaseVer)),
+		sources.WithMockProcessor(mockProcessor),
 		sources.WithSpecEditor(options.specEditorMode()),
-	)...)
+	)
+
+	sourcePreparer, err := newSourcePreparer(
+		env, sourceManager, options.MockConfigOpts, preparerOpts...)
 	if err != nil {
 		return ComponentBuildResults{},
 			fmt.Errorf("failed to create source preparer for component %q:\n%w", component.GetName(), err)

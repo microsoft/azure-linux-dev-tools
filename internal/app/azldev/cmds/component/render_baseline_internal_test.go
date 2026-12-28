@@ -204,8 +204,8 @@ func TestLockedRenderSkipsCommittedBaseline(t *testing.T) {
 	}
 
 	prepared := false
-	originalPreparer := newSourcePreparer
-	newSourcePreparer = func(
+	originalPreparer := constructSourcePreparer
+	constructSourcePreparer = func(
 		_ sourceproviders.SourceManager, _ opctx.FS, _ opctx.EventListener, _ opctx.DryRunnable,
 		_ ...sources.PreparerOption,
 	) (sources.SourcePreparer, error) {
@@ -217,7 +217,7 @@ func TestLockedRenderSkipsCommittedBaseline(t *testing.T) {
 
 	t.Cleanup(func() {
 		openRenderRepo = originalOpen
-		newSourcePreparer = originalPreparer
+		constructSourcePreparer = originalPreparer
 	})
 
 	_, err := RenderComponents(env.Env, &RenderOptions{
@@ -310,12 +310,12 @@ func TestRenderLocklessOnlyIgnoresCleanStale(t *testing.T) {
 			_, repo, _ := testNativeRepoWithCommits(t, []testRepoCommit{{files: map[string][]byte{
 				"README": []byte("project"),
 			}}})
-			originalOpen, originalPreparer := openRenderRepo, newSourcePreparer
+			originalOpen, originalPreparer := openRenderRepo, constructSourcePreparer
 			openRenderRepo = func(*azldev.Env) (*git.Repo, string, error) {
 				return repo, renderTestProjectRoot, nil
 			}
 			prepared := false
-			newSourcePreparer = func(
+			constructSourcePreparer = func(
 				_ sourceproviders.SourceManager, _ opctx.FS, _ opctx.EventListener, _ opctx.DryRunnable,
 				_ ...sources.PreparerOption,
 			) (sources.SourcePreparer, error) {
@@ -327,7 +327,7 @@ func TestRenderLocklessOnlyIgnoresCleanStale(t *testing.T) {
 
 			t.Cleanup(func() {
 				openRenderRepo = originalOpen
-				newSourcePreparer = originalPreparer
+				constructSourcePreparer = originalPreparer
 			})
 
 			filter := components.ComponentFilter{

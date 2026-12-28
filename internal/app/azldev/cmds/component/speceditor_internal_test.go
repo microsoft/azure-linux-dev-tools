@@ -120,8 +120,8 @@ func TestSpecEditorOptionIsInheritedByNonConsumingCommands(t *testing.T) {
 
 func TestSpecEditorOptionRejectsExperimentalWithoutFallback(t *testing.T) {
 	executed := false
-	originalNewSourcePreparer := newSourcePreparer
-	newSourcePreparer = func(
+	originalNewSourcePreparer := constructSourcePreparer
+	constructSourcePreparer = func(
 		sourceManager sourceproviders.SourceManager,
 		fileSystem opctx.FS,
 		eventListener opctx.EventListener,
@@ -134,7 +134,7 @@ func TestSpecEditorOptionRejectsExperimentalWithoutFallback(t *testing.T) {
 	}
 
 	t.Cleanup(func() {
-		newSourcePreparer = originalNewSourcePreparer
+		constructSourcePreparer = originalNewSourcePreparer
 	})
 
 	cmd := newComponentCmd(&azldev.App{})
@@ -258,8 +258,8 @@ func executeSpecEditorProductionCommand(t *testing.T, command string, args ...st
 	testEnv := testutils.NewTestEnv(t)
 	addSpecEditorTestComponent(t, testEnv)
 
-	originalNewSourcePreparer := newSourcePreparer
-	newSourcePreparer = func(
+	originalNewSourcePreparer := constructSourcePreparer
+	constructSourcePreparer = func(
 		sourceManager sourceproviders.SourceManager,
 		fileSystem opctx.FS,
 		eventListener opctx.EventListener,
@@ -279,7 +279,7 @@ func executeSpecEditorProductionCommand(t *testing.T, command string, args ...st
 	}
 
 	t.Cleanup(func() {
-		newSourcePreparer = originalNewSourcePreparer
+		constructSourcePreparer = originalNewSourcePreparer
 	})
 
 	cmd := newComponentCmd(&azldev.App{})

@@ -55,8 +55,8 @@ func TestDiffSources_BuildMacrosMatchRenderMode(t *testing.T) {
 
 			var diff string
 
-			original := newSourcePreparer
-			newSourcePreparer = func(
+			original := constructSourcePreparer
+			constructSourcePreparer = func(
 				manager sourceproviders.SourceManager, fs opctx.FS, events opctx.EventListener,
 				dry opctx.DryRunnable, options ...sources.PreparerOption,
 			) (sources.SourcePreparer, error) {
@@ -65,7 +65,7 @@ func TestDiffSources_BuildMacrosMatchRenderMode(t *testing.T) {
 				return &diffCapturingPreparer{SourcePreparer: preparer, diff: &diff}, err
 			}
 
-			t.Cleanup(func() { newSourcePreparer = original })
+			t.Cleanup(func() { constructSourcePreparer = original })
 
 			cmd := newComponentCmd(&azldev.App{})
 			cmd.SetArgs([]string{"diff-sources", "spec-editor-fixture"})

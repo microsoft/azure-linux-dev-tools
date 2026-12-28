@@ -101,7 +101,7 @@ func DiffComponentSources(env *azldev.Env, options *DiffSourcesOptions) (interfa
 		return nil, fmt.Errorf("failed to create source manager:\n%w", err)
 	}
 
-	preparer, err := newSourcePreparer(sourceManager, env.FS(), env, env,
+	preparer, err := newSourcePreparer(env, sourceManager, nil,
 		diffSourcesPreparerOptions(env, component.GetName(), distro, options)...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create source preparer:\n%w", err)

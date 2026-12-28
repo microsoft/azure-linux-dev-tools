@@ -1409,15 +1409,15 @@ func TestPrepareComponentSources_LockedSkipNewLifecycle(t *testing.T) {
 			manager := sourceproviders_test.NewMockSourceManager(ctrl)
 			manager.EXPECT().FetchComponent(gomock.Any(), comp, "/staging/curl", gomock.Any()).Return(nil)
 
-			original := newSourcePreparer
-			newSourcePreparer = func(
+			original := constructSourcePreparer
+			constructSourcePreparer = func(
 				_ sourceproviders.SourceManager, fs opctx.FS, events opctx.EventListener, dry opctx.DryRunnable,
 				options ...sources.PreparerOption,
 			) (sources.SourcePreparer, error) {
 				return sources.NewPreparer(manager, fs, events, dry, options...)
 			}
 
-			t.Cleanup(func() { newSourcePreparer = original })
+			t.Cleanup(func() { constructSourcePreparer = original })
 
 			_, err := prepareComponentSources(env.Env, nil, comp, "/staging", "/rendered",
 				spec.EditorLegacy, false, testCase.lockless)
@@ -1450,15 +1450,15 @@ func TestPrepareComponentSources_LocalLocklessKeepsSpecAndSetsCommitState(t *tes
 				[]byte(renderTestSpec("1", "7%{?dist}", "* Keep local changelog\n")), fileperms.PublicFile)
 		})
 
-	originalPreparer := newSourcePreparer
-	newSourcePreparer = func(
+	originalPreparer := constructSourcePreparer
+	constructSourcePreparer = func(
 		_ sourceproviders.SourceManager, fs opctx.FS, events opctx.EventListener, dry opctx.DryRunnable,
 		options ...sources.PreparerOption,
 	) (sources.SourcePreparer, error) {
 		return sources.NewPreparer(manager, fs, events, dry, options...)
 	}
 
-	t.Cleanup(func() { newSourcePreparer = originalPreparer })
+	t.Cleanup(func() { constructSourcePreparer = originalPreparer })
 
 	env.CmdFactory.RunAndGetOutputHandler = func(cmd *exec.Cmd) (string, error) {
 		t.Fatalf("unexpected upstream history or release query: %v", cmd.Args)
@@ -1634,8 +1634,8 @@ upstream-commit = "aaaaaaa"
 						[]byte(upstream), fileperms.PublicFile)
 				})
 
-			originalPreparer := newSourcePreparer
-			newSourcePreparer = func(
+			originalPreparer := constructSourcePreparer
+			constructSourcePreparer = func(
 				_ sourceproviders.SourceManager, fs opctx.FS, events opctx.EventListener, dry opctx.DryRunnable,
 				options ...sources.PreparerOption,
 			) (sources.SourcePreparer, error) {
@@ -1644,7 +1644,7 @@ upstream-commit = "aaaaaaa"
 
 			t.Cleanup(func() {
 				openRenderRepo = originalOpen
-				newSourcePreparer = originalPreparer
+				constructSourcePreparer = originalPreparer
 			})
 			env.CmdFactory.RegisterCommandInSearchPath("rpmdev-bumpspec")
 
@@ -1756,15 +1756,15 @@ func TestPrepareComponentSources_LocklessSkipsSyntheticHistory(t *testing.T) {
 						[]byte(renderTestSpec("1", release, changelog)), fileperms.PublicFile)
 				})
 
-			original := newSourcePreparer
-			newSourcePreparer = func(
+			original := constructSourcePreparer
+			constructSourcePreparer = func(
 				_ sourceproviders.SourceManager, fs opctx.FS, events opctx.EventListener, dry opctx.DryRunnable,
 				options ...sources.PreparerOption,
 			) (sources.SourcePreparer, error) {
 				return sources.NewPreparer(manager, fs, events, dry, options...)
 			}
 
-			t.Cleanup(func() { newSourcePreparer = original })
+			t.Cleanup(func() { constructSourcePreparer = original })
 
 			env.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
 				t.Fatalf("unexpected synthetic-history command: %v", cmd.Args)
