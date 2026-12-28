@@ -386,12 +386,13 @@ func TestRun(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name            string
-		options         qemu.RunOptions
-		runErr          error
-		wantErr         bool
-		wantErrContain  string
-		wantArgsContain []string
+		name               string
+		options            qemu.RunOptions
+		runErr             error
+		wantErr            bool
+		wantErrContain     string
+		wantArgsContain    []string
+		wantArgsNotContain []string
 	}{
 		{
 			name: "basic VM run",
@@ -409,9 +410,15 @@ func TestRun(t *testing.T) {
 			},
 			wantArgsContain: []string{
 				"qemu-system-x86_64",
+				"q35,smm=on",
+				"-accel", "tcg,thread=multi",
+				"-cpu", "qemu64",
 				"-m", "2G",
 				"-cdrom", "/tmp/cloud-init.iso",
 				"-nographic",
+			},
+			wantArgsNotContain: []string{
+				"-enable-kvm",
 			},
 		},
 		{
@@ -449,6 +456,10 @@ func TestRun(t *testing.T) {
 			},
 			wantArgsContain: []string{
 				"qemu-system-aarch64",
+				"-machine", "virt",
+			},
+			wantArgsNotContain: []string{
+				"smm=on",
 			},
 		},
 		{
@@ -544,8 +555,50 @@ func TestRun(t *testing.T) {
 				assert.Contains(t, argsStr, wantArg,
 					"expected %q in command args: %v", wantArg, capturedArgs)
 			}
+
+			for _, notWantArg := range testCase.wantArgsNotContain {
+				assert.NotContains(t, argsStr, notWantArg,
+					"unexpected %q in command args: %v", notWantArg, capturedArgs)
+			}
 		})
 	}
+}
+
+func TestRun_UsesKVMWhenDeviceAvailable(t *testing.T) {
+	t.Parallel()
+
+	ctx := testctx.NewCtx()
+	require.NoError(t, fileutils.WriteFile(
+		ctx.FS(),
+		"/dev/kvm",
+		nil,
+		fileperms.PrivateFile,
+	))
+
+	var capturedArgs []string
+
+	ctx.CmdFactory.RunHandler = func(cmd *exec.Cmd) error {
+		capturedArgs = cmd.Args
+
+		return nil
+	}
+
+	runner := qemu.NewRunner(ctx)
+	err := runner.Run(context.Background(), qemu.RunOptions{
+		Arch:         qemu.GoArchToQEMUArch(runtime.GOARCH),
+		FirmwarePath: "/firmware.fd",
+		NVRAMPath:    "/nvram.fd",
+		DiskPath:     "/disk.raw",
+		DiskType:     "raw",
+		SSHPort:      2222,
+		CPUs:         2,
+		Memory:       "2G",
+	})
+
+	require.NoError(t, err)
+	assert.Contains(t, capturedArgs, "-enable-kvm")
+	assert.NotContains(t, capturedArgs, "-accel")
+	assert.Contains(t, capturedArgs, "host")
 }
 
 func TestRun_SSHPortForwarding(t *testing.T) {

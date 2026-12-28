@@ -108,16 +108,23 @@ func (r *Runner) Run(ctx context.Context, options RunOptions) error {
 	}
 
 	qemuBinary, _ := BinaryAndPackageForArch(options.Arch)
-	useKVM := CanUseKVM(options.Arch)
+	useKVM := CanUseKVM(options.Arch) && r.kvmAvailable()
 	machineType, cpuType := MachineAndCPUForArch(options.Arch, useKVM)
+
+	machineArg := machineType
+	if options.Arch == ArchX86_64 {
+		machineArg += ",smm=on"
+	}
 
 	qemuArgs := []string{qemuBinary}
 	if useKVM {
 		qemuArgs = append(qemuArgs, "-enable-kvm")
+	} else {
+		qemuArgs = append(qemuArgs, "-accel", "tcg,thread=multi")
 	}
 
 	qemuArgs = append(qemuArgs,
-		"-machine", machineType+",smm=on",
+		"-machine", machineArg,
 		"-cpu", cpuType,
 		"-smp", fmt.Sprintf("cores=%d,threads=1", options.CPUs),
 		"-m", options.Memory,
@@ -177,6 +184,12 @@ func (r *Runner) Run(ctx context.Context, options RunOptions) error {
 	}
 
 	return nil
+}
+
+func (r *Runner) kvmAvailable() bool {
+	_, err := r.fs.Stat("/dev/kvm")
+
+	return err == nil
 }
 
 // FindFirmware locates UEFI firmware and NVRAM template files for the given architecture.
