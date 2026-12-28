@@ -103,6 +103,7 @@ func TestSnapshotRenderBaselineUsesPrivateCommittedIndex(t *testing.T) {
 	content, err = fileutils.ReadFile(env.TestFS, "/project/specs/"+specPath)
 	require.NoError(t, err)
 	assert.Equal(t, "uncommitted", string(content))
+
 	orphans, err := findOrphanRenderedDirs(env.TestFS, got, []string{"curl"})
 	require.NoError(t, err)
 	assert.Empty(t, orphans)

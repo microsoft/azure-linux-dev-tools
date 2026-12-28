@@ -50,7 +50,7 @@ func FindUpstreamCommitChanges(
 		meta           CommitMetadata
 	}
 
-	var entries []entry //nolint:prealloc // size not known ahead of time.
+	var entries []entry
 
 	for _, meta := range metas {
 		upstreamCommit, err := upstreamCommitAtCommit(

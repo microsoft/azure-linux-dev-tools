@@ -152,14 +152,19 @@ func (params *commonTestParams) AddDirRecursive(t *testing.T, dst, src string) *
 	// have its background maintenance create and remove '.git/objects/maintenance.lock' at any time; if
 	// we only recorded the host path here, that file could vanish before it was actually copied into the
 	// container, causing an intermittent "no such file or directory" error.
-	err := filepath.WalkDir(src, func(path string, entry fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(src)
+	require.NoError(t, err)
+
+	defer func() { require.NoError(t, root.Close()) }()
+
+	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		require.NoError(t, err)
 
 		if entry.IsDir() {
 			return nil // Skip directories.
 		}
 
-		contents, readErr := os.ReadFile(path)
+		contents, readErr := root.ReadFile(path)
 		if errors.Is(readErr, fs.ErrNotExist) {
 			// The file vanished between being listed and being read (e.g. a transient lock file);
 			// there's nothing meaningful to copy.
@@ -168,12 +173,8 @@ func (params *commonTestParams) AddDirRecursive(t *testing.T, dst, src string) *
 
 		require.NoError(t, readErr)
 
-		// Get the relative path to the source file.
-		relPath, err := filepath.Rel(src, path)
-		require.NoError(t, err)
-
 		// Construct the destination path.
-		destPath := filepath.Join(dst, relPath)
+		destPath := filepath.Join(dst, filepath.FromSlash(path))
 
 		params.AddFileContents(destPath, bytes.NewReader(contents))
 
@@ -391,14 +392,13 @@ func (cParams *containerTestParams) Run(t *testing.T) (results testhelpers.TestR
 		collateral = collateral.WithSupplementalGroup(group)
 	}
 
-	var cmd []string
-
-	if cParams.CustomCmd != "" {
-		cmd = []string{cParams.CustomCmd}
-	} else {
-		cmd = []string{testhelpers.AzlDevBinaryName}
+	command := cParams.CustomCmd
+	if command == "" {
+		command = testhelpers.AzlDevBinaryName
 	}
 
+	cmd := make([]string, 0, 1+len(cParams.Args))
+	cmd = append(cmd, command)
 	cmd = append(cmd, cParams.Args...)
 
 	results, err = containertest.RunCmdInContainer(t, collateral, cmd, cParams.Timeout)

@@ -741,7 +741,11 @@ func (s *structuralSpec) AddChangelogEntry(user, email, version, release string,
 	formattedDate := time.Format("Mon Jan 02 2006")
 	header := fmt.Sprintf("* %s %s <%s> - %s-%s", formattedDate, user, email, version, release)
 
-	lines := []string{header}
+	const headerAndSeparatorLines = 2
+
+	lines := make([]string, 0, len(details)+headerAndSeparatorLines)
+
+	lines = append(lines, header)
 	for _, detail := range details {
 		lines = append(lines, "- "+detail)
 	}

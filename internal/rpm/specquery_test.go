@@ -81,12 +81,13 @@ func TestNewSpecQuerier(t *testing.T) {
 }
 
 func rpmspecOutputForInfo(specInfo *rpm.SpecInfo) string {
-	lines := []string{
-		"name=" + specInfo.Name,
+	lines := make([]string, 0, 4+len(specInfo.RequiredFiles))
+	lines = append(lines,
+		"name="+specInfo.Name,
 		fmt.Sprintf("epoch=%d", specInfo.Version.Epoch()),
-		"version=" + specInfo.Version.Version(),
-		"release=" + specInfo.Version.Release(),
-	}
+		"version="+specInfo.Version.Version(),
+		"release="+specInfo.Version.Release(),
+	)
 
 	for _, file := range specInfo.RequiredFiles {
 		lines = append(lines, "source="+file)

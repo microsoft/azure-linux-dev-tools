@@ -29,6 +29,7 @@ func setupTestLogger(logBuffer *bytes.Buffer) func() {
 	}))
 
 	previousDefaultLogger := slog.Default()
+
 	slog.SetDefault(logger)
 
 	return func() {

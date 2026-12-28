@@ -31,6 +31,7 @@ func TestRunFuncJSONShortWriteFailure(t *testing.T) {
 	env := testutils.NewTestEnv(t)
 	env.Env.SetDefaultReportFormat(azldev.ReportFormatJSON)
 	env.Env.SetReportFile(shortReportWriter{})
+
 	run := azldev.RunFunc(func(*azldev.Env) (interface{}, error) {
 		return []string{"result"}, nil
 	})
@@ -41,6 +42,7 @@ func TestRunFuncJSONWriteFailure(t *testing.T) {
 	env := testutils.NewTestEnv(t)
 	env.Env.SetDefaultReportFormat(azldev.ReportFormatJSON)
 	env.Env.SetReportFile(failingReportWriter{})
+
 	run := azldev.RunFunc(func(*azldev.Env) (interface{}, error) {
 		return []string{"result"}, nil
 	})

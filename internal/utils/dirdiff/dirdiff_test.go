@@ -257,10 +257,11 @@ func TestDiffDirs_BinaryFile(t *testing.T) {
 	testFS := ctx.FS()
 
 	// Binary content: contains NUL bytes.
-	binaryContent := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x00, 0x01}
+	binaryContent := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x00, 0x01, 0x02}
 
-	require.NoError(t, fileutils.WriteFile(testFS, "/a/image.png", binaryContent, fileperms.PublicFile))
-	require.NoError(t, fileutils.WriteFile(testFS, "/b/image.png", append(binaryContent, 0x02), fileperms.PublicFile))
+	require.NoError(t, fileutils.WriteFile(
+		testFS, "/a/image.png", binaryContent[:len(binaryContent)-1], fileperms.PublicFile))
+	require.NoError(t, fileutils.WriteFile(testFS, "/b/image.png", binaryContent, fileperms.PublicFile))
 
 	result, err := dirdiff.DiffDirs(testFS, "/a", "/b")
 	require.NoError(t, err)
@@ -334,10 +335,11 @@ func TestDiffDirs_JSONOutput(t *testing.T) {
 		ctx := testctx.NewCtx()
 		testFS := ctx.FS()
 
-		binaryContent := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x00, 0x01}
+		binaryContent := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x00, 0x01, 0x02}
 
-		require.NoError(t, fileutils.WriteFile(testFS, "/a/comp.tar", binaryContent, fileperms.PublicFile))
-		require.NoError(t, fileutils.WriteFile(testFS, "/b/comp.tar", append(binaryContent, 0x02), fileperms.PublicFile))
+		require.NoError(t, fileutils.WriteFile(
+			testFS, "/a/comp.tar", binaryContent[:len(binaryContent)-1], fileperms.PublicFile))
+		require.NoError(t, fileutils.WriteFile(testFS, "/b/comp.tar", binaryContent, fileperms.PublicFile))
 
 		result, err := dirdiff.DiffDirs(testFS, "/a", "/b")
 		require.NoError(t, err)
@@ -605,10 +607,11 @@ func TestDiffResult_MarshalJSON_BinaryFile(t *testing.T) {
 	ctx := testctx.NewCtx()
 	testFS := ctx.FS()
 
-	binaryContent := []byte{0x89, 0x50, 0x4e, 0x47, 0x00}
+	binaryContent := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x01}
 
-	require.NoError(t, fileutils.WriteFile(testFS, "/a/comp.tar", binaryContent, fileperms.PublicFile))
-	require.NoError(t, fileutils.WriteFile(testFS, "/b/comp.tar", append(binaryContent, 0x01), fileperms.PublicFile))
+	require.NoError(t, fileutils.WriteFile(
+		testFS, "/a/comp.tar", binaryContent[:len(binaryContent)-1], fileperms.PublicFile))
+	require.NoError(t, fileutils.WriteFile(testFS, "/b/comp.tar", binaryContent, fileperms.PublicFile))
 
 	result, err := dirdiff.DiffDirs(testFS, "/a", "/b")
 	require.NoError(t, err)
@@ -808,10 +811,11 @@ func TestDiffResult_StringAndColorString_BinaryFile(t *testing.T) {
 	ctx := testctx.NewCtx()
 	testFS := ctx.FS()
 
-	binaryContent := []byte{0x89, 0x50, 0x4e, 0x47, 0x00}
+	binaryContent := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x01}
 
-	require.NoError(t, fileutils.WriteFile(testFS, "/a/comp.tar", binaryContent, fileperms.PublicFile))
-	require.NoError(t, fileutils.WriteFile(testFS, "/b/comp.tar", append(binaryContent, 0x01), fileperms.PublicFile))
+	require.NoError(t, fileutils.WriteFile(
+		testFS, "/a/comp.tar", binaryContent[:len(binaryContent)-1], fileperms.PublicFile))
+	require.NoError(t, fileutils.WriteFile(testFS, "/b/comp.tar", binaryContent, fileperms.PublicFile))
 
 	result, err := dirdiff.DiffDirs(testFS, "/a", "/b")
 	require.NoError(t, err)

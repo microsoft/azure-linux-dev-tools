@@ -449,7 +449,11 @@ func buildInputRepos(
 			return nil, fmt.Errorf("--repo-prefix %#q: %w", prefix, err)
 		}
 
-		expanded := repolayout.ExpandTemplate(normalized, templateName, tmpl, arches)
+		expanded, err := repolayout.ExpandTemplate(normalized, templateName, tmpl, arches)
+		if err != nil {
+			return nil, fmt.Errorf("--repo-prefix %#q: %w", prefix, err)
+		}
+
 		for i := range expanded {
 			expanded[i].RepoID = prefixModeRepoID(expanded[i], idx+1, total)
 		}

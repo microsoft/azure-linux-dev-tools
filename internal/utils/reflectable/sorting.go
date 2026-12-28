@@ -13,7 +13,7 @@ import (
 // It determines the sorting strategy based on the type of the first element.
 // Supported types include strings, integers, unsigned integers, and floats.
 func bestEffortSort(values []reflect.Value) {
-	if len(values) == 0 {
+	if len(values) < 1 {
 		return
 	}
 

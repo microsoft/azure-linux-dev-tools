@@ -195,7 +195,7 @@ func (v DistroVersionDefinition) WithAbsolutePaths(referenceDir string) DistroVe
 	// here.
 	result := deep.MustCopy(v)
 
-	result.DefaultComponentConfig = *(result.DefaultComponentConfig.WithAbsolutePaths(referenceDir))
+	result.DefaultComponentConfig = *result.DefaultComponentConfig.WithAbsolutePaths(referenceDir)
 
 	result.MockConfigPath = makeAbsolute(referenceDir, result.MockConfigPath)
 	result.KiwiConfigOverridePath = makeAbsolute(referenceDir, result.KiwiConfigOverridePath)

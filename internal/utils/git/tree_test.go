@@ -114,6 +114,7 @@ func TestRepoReadsCommittedTrees(t *testing.T) {
 	require.ErrorIs(t, err, git.ErrPathNotFound)
 
 	visited := make(map[string]string)
+
 	require.NoError(t, tree.ForEachFile(t.Context(),
 		func(path string) bool { return strings.HasPrefix(path, "skipped/") },
 		func(path string, content []byte) error {

@@ -131,6 +131,12 @@ linters:
     funlen:
       lines: 80
 
+    goconst:
+      # Keep the pre-upgrade scope: v2.16 also scans composite literals, including test tables.
+      exclude-types:
+        - call
+        - compositelit
+
     goheader:
       template: |-
         Copyright (c) Microsoft Corporation.

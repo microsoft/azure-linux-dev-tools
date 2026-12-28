@@ -52,6 +52,7 @@ func TestSpecEditorOptionWarnsOnlyForLegacy(t *testing.T) {
 	var logs bytes.Buffer
 
 	originalLogger := slog.Default()
+
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() {
 		slog.SetDefault(originalLogger)

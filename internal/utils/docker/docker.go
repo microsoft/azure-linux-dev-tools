@@ -54,8 +54,7 @@ func RunDocker(ctx context.Context, cmdFactory opctx.CmdFactory, dockerArgs []st
 		return "", err
 	}
 
-	var args []string
-
+	args := make([]string, 0, len(dockerArgs)+1+len(entryPointArgs))
 	args = append(args, dockerArgs...)
 	args = append(args, containerTag)
 	args = append(args, entryPointArgs...)

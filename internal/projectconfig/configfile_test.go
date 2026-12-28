@@ -927,6 +927,7 @@ func TestProjectConfigValidation_NewShapeTestsNoDeprecationWarning(t *testing.T)
 	var buf bytes.Buffer
 
 	prev := slog.Default()
+
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 
 	t.Cleanup(func() { slog.SetDefault(prev) })
@@ -1177,6 +1178,7 @@ func TestProjectConfigResolveComponentTests_InlineTMTCapabilities(t *testing.T) 
 
 func TestProjectConfigResolveComponentTests_InvalidInlineTMT(t *testing.T) {
 	cfg := projectconfig.NewProjectConfig()
+
 	for _, testCase := range []struct {
 		name   string
 		inline projectconfig.ComponentTMTConfig

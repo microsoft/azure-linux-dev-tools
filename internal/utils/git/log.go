@@ -29,9 +29,7 @@ func CountCommitsTouchingFile(
 	cmdFactory opctx.CmdFactory,
 	repoDir, relPath string,
 ) (count int, latest time.Time, err error) {
-	args := []string{"log", "--format=%ct"}
-
-	args = append(args, "--", relPath)
+	args := []string{"log", "--format=%ct", "--", relPath}
 
 	output, err := RunInDir(ctx, cmdFactory, repoDir, args...)
 	if err != nil {

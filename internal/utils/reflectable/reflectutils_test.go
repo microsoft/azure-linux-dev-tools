@@ -118,7 +118,7 @@ func TestUnwrapPointersFromValue(t *testing.T) {
 
 			result := unwrapPointersFromValue(testCase.input)
 			if testCase.expected == nil ||
-				(reflect.ValueOf(testCase.expected).Kind() == reflect.Ptr &&
+				(reflect.ValueOf(testCase.expected).Kind() == reflect.Pointer &&
 					reflect.ValueOf(testCase.expected).IsNil()) {
 				assert.True(t, result.IsZero() || result.IsNil())
 			} else {

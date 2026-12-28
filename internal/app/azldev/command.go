@@ -192,7 +192,7 @@ func isNilValue(v interface{}) bool {
 
 	rv := reflect.ValueOf(v)
 	switch rv.Kind() { //nolint:exhaustive // only nilable kinds matter; others fall through to false
-	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.Interface:
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer, reflect.Slice, reflect.Interface:
 		return rv.IsNil()
 	default:
 		return false

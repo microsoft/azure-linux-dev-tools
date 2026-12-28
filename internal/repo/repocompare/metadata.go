@@ -116,13 +116,13 @@ func (f *HTTPFetcher) Fetch(ctx context.Context, rawURL string, disableSSLVerify
 
 	transport := defaultTransport.Clone()
 	if disableSSLVerify {
-		if transport.TLSClientConfig != nil {
-			clone := transport.TLSClientConfig.Clone()
-			clone.InsecureSkipVerify = true
-			transport.TLSClientConfig = clone
-		} else {
-			transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicit per-repo opt-out
+		tlsConfig := transport.TLSClientConfig.Clone()
+		if tlsConfig == nil {
+			tlsConfig = &tls.Config{}
 		}
+
+		tlsConfig.InsecureSkipVerify = true //nolint:gosec // explicit per-repo opt-out
+		transport.TLSClientConfig = tlsConfig
 	}
 
 	client := &http.Client{Transport: transport, Timeout: requestTimeout}

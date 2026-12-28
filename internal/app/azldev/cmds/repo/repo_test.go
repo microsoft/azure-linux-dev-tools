@@ -92,6 +92,7 @@ func TestBuildDNFArgv_SinglePrefix(t *testing.T) {
 	tmpl, err := repolayout.ResolveTemplate(templates, "t1")
 	require.NoError(t, err)
 
-	repos := repolayout.ExpandTemplate("https://example.com/p", "t1", tmpl, []string{"x86_64"})
+	repos, err := repolayout.ExpandTemplate("https://example.com/p", "t1", tmpl, []string{"x86_64"})
+	require.NoError(t, err)
 	require.Len(t, repos, 1)
 }

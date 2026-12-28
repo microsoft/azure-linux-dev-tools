@@ -84,7 +84,7 @@ func TestShowAtCommit(t *testing.T) {
 			"version = 1\nimport-commit = \"ccc\"\n",
 		}
 
-		var commits []string
+		commits := make([]string, 0, len(versions))
 
 		for i, content := range versions {
 			hash := commitFile(t, repo, testFS, testLockRelPath, content, fmt.Sprintf("v%d", i))

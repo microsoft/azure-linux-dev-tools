@@ -186,6 +186,7 @@ func TestRunRPMDevBumpspec_RestoresOriginalBytesOnEveryFailure(t *testing.T) {
 
 					return nil
 				}
+
 				if cmd.Args[0] == RPMDevBumpspecBinary {
 					require.NoError(t, fileutils.WriteFile(ctx.FS(), testBumpspecPath,
 						[]byte("Name: component\nVersion: 1.0\nRelease: 5\n"), fileperms.PublicFile))
@@ -203,10 +204,12 @@ func TestRunRPMDevBumpspec_RestoresOriginalBytesOnEveryFailure(t *testing.T) {
 					if strings.Contains(stringMustRead(t, ctx, testBumpspecPath), "Release: 5") {
 						return errors.New("after query failed")
 					}
+
 					_, _ = fmt.Fprint(cmd.Stdout, evrOutput("component", "0", "4"))
 
 					return nil
 				}
+
 				if cmd.Args[0] == RPMDevBumpspecBinary {
 					return fileutils.WriteFile(ctx.FS(), testBumpspecPath,
 						[]byte("Name: component\nVersion: 1.0\nRelease: 5\n"), fileperms.PublicFile)
@@ -223,10 +226,12 @@ func TestRunRPMDevBumpspec_RestoresOriginalBytesOnEveryFailure(t *testing.T) {
 					if strings.Contains(stringMustRead(t, ctx, testBumpspecPath), "Release: 5") {
 						release = ""
 					}
+
 					_, _ = fmt.Fprint(cmd.Stdout, evrOutput("component", "0", release))
 
 					return nil
 				}
+
 				if cmd.Args[0] == RPMDevBumpspecBinary {
 					return fileutils.WriteFile(ctx.FS(), testBumpspecPath,
 						[]byte("Name: component\nVersion: 1.0\nRelease: 5\n"), fileperms.PublicFile)
@@ -247,6 +252,7 @@ func TestRunRPMDevBumpspec_RestoresOriginalBytesOnEveryFailure(t *testing.T) {
 
 					return nil
 				}
+
 				if cmd.Args[0] == RPMDevBumpspecBinary {
 					return fileutils.WriteFile(ctx.FS(), testBumpspecPath,
 						[]byte("Name: component\nVersion: 1.0\nRelease: 5\n"), fileperms.PublicFile)

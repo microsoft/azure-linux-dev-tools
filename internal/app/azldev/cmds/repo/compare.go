@@ -179,7 +179,11 @@ func comparisonRepositories(
 		allowlist[name] = struct{}{}
 	}
 
-	expanded := repolayout.ExpandTemplate(set.BaseURI, set.Template, template, arches)
+	expanded, err := repolayout.ExpandTemplate(set.BaseURI, set.Template, template, arches)
+	if err != nil {
+		return nil, fmt.Errorf("rpm-repo-set %#q:\n%w", setName, err)
+	}
+
 	selected := make([]repolayout.InputRepo, 0, len(expanded))
 
 	for _, repo := range expanded {

@@ -239,7 +239,7 @@ func TestStageInputFiles_SymlinkRejected(t *testing.T) {
 	targetPath := filepath.Join(dir, "target.tar.gz")
 	inputPath := filepath.Join(dir, "input.tar.gz")
 
-	require.NoError(t, os.WriteFile(targetPath, []byte("input"), fileperms.PublicFile))
+	require.NoError(t, os.WriteFile(targetPath, []byte("input"), fileperms.PrivateFile))
 	require.NoError(t, os.Symlink(targetPath, inputPath))
 
 	err := stageInputFiles(

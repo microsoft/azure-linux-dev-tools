@@ -66,7 +66,7 @@ Defined under `[resources.rpm-repo-set-templates.<name>]`.
 | Field | TOML Key | Type | Description |
 |---|---|---|---|
 | Name | `name` | string | Stable short identifier; combined with the set's `name-prefix` to form the resulting repo ID. Same grammar as a top-level repo name. |
-| Sub-path | `subpath` | string | Path relative to the set's `base-uri`. May contain `$basearch` (passed through verbatim). |
+| Sub-path | `subpath` | string | Path relative to the set's `base-uri`. May contain `$basearch`. Sub-repo URL expansion rejects parent-directory segments and encoded path separators. |
 | Kind | `kind` | string (`binary` \| `debug` \| `source`) | Classification of what the sub-repo carries: signed binary RPMs (`binary`), debuginfo/debugsource RPMs (`debug`), or SRPMs (`source`). Defaults to `binary`. Used to align repository comparisons. |
 
 ### Example

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/acobaugh/osrelease"
@@ -681,12 +682,14 @@ func TestArchConstants(t *testing.T) {
 
 // argsToString joins command arguments into a single string for easier assertion.
 func argsToString(args []string) string {
-	result := ""
+	var result strings.Builder
+
 	for _, arg := range args {
-		result += arg + " "
+		result.WriteString(arg)
+		result.WriteByte(' ')
 	}
 
-	return result
+	return result.String()
 }
 
 func TestCreateEmptyQcow2(t *testing.T) {

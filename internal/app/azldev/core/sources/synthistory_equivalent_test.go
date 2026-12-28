@@ -148,6 +148,7 @@ func TestCommitInterleavedHistory_EquivalentUpstreamBranch(t *testing.T) {
 			require.NoError(t, err)
 
 			var history []*object.Commit
+
 			require.NoError(t, iter.ForEach(func(c *object.Commit) error {
 				history = append(history, c)
 

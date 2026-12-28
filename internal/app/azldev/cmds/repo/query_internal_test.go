@@ -4,6 +4,7 @@
 package repo
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
@@ -183,15 +184,5 @@ func TestNewQueryCmd_TemplateVersionMutuallyExclusive(t *testing.T) {
 // whole-argv tokens (so a substring like "signed.gpgkey=" can't accidentally
 // match an unrelated dnf flag).
 func joinArgs(args []string) string {
-	out := ""
-
-	for i, arg := range args {
-		if i > 0 {
-			out += " "
-		}
-
-		out += arg
-	}
-
-	return out
+	return strings.Join(args, " ")
 }
