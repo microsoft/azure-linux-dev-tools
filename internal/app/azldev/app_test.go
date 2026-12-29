@@ -9,7 +9,10 @@ import (
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev"
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/testutils"
+	"github.com/microsoft/azure-linux-dev-tools/internal/projectconfig"
 	"github.com/microsoft/azure-linux-dev-tools/internal/rpm/mock"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileperms"
+	"github.com/microsoft/azure-linux-dev-tools/internal/utils/fileutils"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -229,6 +232,158 @@ func TestApp_PermissiveConfigOption_DefaultFalse(t *testing.T) {
 	result := app.Execute([]string{"test-cmd"})
 	assert.Zero(t, result)
 	assert.True(t, ran)
+}
+
+func TestApp_DefaultDistroOverrides(t *testing.T) {
+	testCases := []struct {
+		name            string
+		args            []string
+		expectedName    string
+		expectedVersion string
+	}{
+		{
+			name: "no overrides",
+			args: []string{"test-cmd"},
+		},
+		{
+			name:         "distro only",
+			args:         []string{"--default-distro", "my-distro", "test-cmd"},
+			expectedName: "my-distro",
+		},
+		{
+			name:            "version only",
+			args:            []string{"--default-distro-version", "2.0", "test-cmd"},
+			expectedVersion: "2.0",
+		},
+		{
+			name:            "both",
+			args:            []string{"--default-distro", "my-distro", "--default-distro-version", "2.0", "test-cmd"},
+			expectedName:    "my-distro",
+			expectedVersion: "2.0",
+		},
+		{
+			name:            "assignment syntax",
+			args:            []string{"test-cmd", "--default-distro=my-distro", "--default-distro-version=2.0"},
+			expectedName:    "my-distro",
+			expectedVersion: "2.0",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			app := createTestApp(t)
+
+			ran := false
+			cmd := &cobra.Command{
+				Use: "test-cmd",
+				RunE: func(cmd *cobra.Command, _ []string) error {
+					env, err := azldev.GetEnvFromCommand(cmd)
+					require.NoError(t, err)
+
+					assert.Equal(t, testCase.expectedName, env.Config().Project.DefaultDistro.Name)
+					assert.Equal(t, testCase.expectedVersion, env.Config().Project.DefaultDistro.Version)
+
+					ran = true
+
+					return nil
+				},
+			}
+
+			app.AddTopLevelCommand(cmd)
+
+			assert.Zero(t, app.Execute(testCase.args))
+			assert.True(t, ran)
+		})
+	}
+}
+
+func createTestAppWithDefaultDistro(t *testing.T) *azldev.App {
+	t.Helper()
+
+	testEnv := testutils.NewTestEnv(t)
+	configText := "[project.default-distro]\nname = \"base-distro\"\nversion = \"9.0\"\n"
+	require.NoError(t, fileutils.WriteFile(
+		testEnv.TestFS, "/project/"+projectconfig.DefaultConfigFileName, []byte(configText), fileperms.PrivateFile,
+	))
+
+	return azldev.NewApp(testEnv.TestInterfaces.FileSystemFactory, testEnv.TestInterfaces.OSEnvFactory)
+}
+
+func executeAndCaptureDefaultDistro(t *testing.T, app *azldev.App, runs [][]string) []projectconfig.DistroReference {
+	t.Helper()
+
+	var observed []projectconfig.DistroReference
+
+	app.AddTopLevelCommand(&cobra.Command{
+		Use: "test-cmd",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			env, err := azldev.GetEnvFromCommand(cmd)
+			require.NoError(t, err)
+
+			observed = append(observed, env.Config().Project.DefaultDistro)
+
+			return nil
+		},
+	})
+
+	for _, args := range runs {
+		assert.Zero(t, app.Execute(args))
+	}
+
+	require.Len(t, observed, len(runs))
+
+	return observed
+}
+
+func TestApp_DefaultDistroOverridesKeepConfiguredValues(t *testing.T) {
+	testCases := []struct {
+		name     string
+		args     []string
+		expected projectconfig.DistroReference
+	}{
+		{
+			name:     "no overrides",
+			args:     []string{"test-cmd"},
+			expected: projectconfig.DistroReference{Name: "base-distro", Version: "9.0"},
+		},
+		{
+			name:     "distro only",
+			args:     []string{"test-cmd", "--default-distro=my-distro"},
+			expected: projectconfig.DistroReference{Name: "my-distro", Version: "9.0"},
+		},
+		{
+			name:     "version only",
+			args:     []string{"test-cmd", "--default-distro-version=2.0"},
+			expected: projectconfig.DistroReference{Name: "base-distro", Version: "2.0"},
+		},
+		{
+			name:     "both",
+			args:     []string{"test-cmd", "--default-distro=my-distro", "--default-distro-version=2.0"},
+			expected: projectconfig.DistroReference{Name: "my-distro", Version: "2.0"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			observed := executeAndCaptureDefaultDistro(t, createTestAppWithDefaultDistro(t), [][]string{testCase.args})
+
+			assert.Equal(t, testCase.expected, observed[0])
+		})
+	}
+}
+
+func TestApp_DefaultDistroOverridesDoNotPersistAcrossExecutions(t *testing.T) {
+	observed := executeAndCaptureDefaultDistro(t, createTestAppWithDefaultDistro(t), [][]string{
+		{"test-cmd", "--default-distro=my-distro", "--default-distro-version=2.0"},
+		{"test-cmd", "--default-distro=", "--default-distro-version="},
+		{"test-cmd", "--default-distro-version=3.0"},
+		{"test-cmd", "--default-distro=", "--default-distro-version="},
+	})
+
+	assert.Equal(t, projectconfig.DistroReference{Name: "my-distro", Version: "2.0"}, observed[0])
+	assert.Equal(t, projectconfig.DistroReference{Name: "base-distro", Version: "9.0"}, observed[1])
+	assert.Equal(t, projectconfig.DistroReference{Name: "base-distro", Version: "3.0"}, observed[2])
+	assert.Equal(t, projectconfig.DistroReference{Name: "base-distro", Version: "9.0"}, observed[3])
 }
 
 func TestApp_ConcurrencyOption(t *testing.T) {
