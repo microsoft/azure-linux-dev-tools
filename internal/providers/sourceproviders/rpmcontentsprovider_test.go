@@ -5,6 +5,8 @@ package sourceproviders_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/core/components/components_testutils"
@@ -79,8 +81,7 @@ func TestGetComponent(t *testing.T) {
 	rpmProvider, err := rpmprovider.NewRPMProviderImpl(eventListener, httpDownloader, mockQuerier)
 	require.NoError(t, err)
 
-	rpmExtractor, err := rpm.NewRPMExtractorImpl(localFS)
-	require.NoError(t, err)
+	rpmExtractor := rpm.NewRPMExtractorImpl()
 
 	provider, err := sourceproviders.NewRPMContentsProviderImpl(rpmExtractor, rpmProvider)
 	require.NoError(t, err)
@@ -103,10 +104,12 @@ func TestGetComponent(t *testing.T) {
 			Return(packageURL, nil).
 			Times(1)
 
-		err = provider.GetComponent(t.Context(), mockComponent, testDestinationDir)
+		destDir := filepath.Join(t.TempDir(), "output")
+
+		err = provider.GetComponent(t.Context(), mockComponent, destDir)
 		require.NoError(t, err)
 
-		entries, err := afero.ReadDir(localFS, testDestinationDir)
+		entries, err := os.ReadDir(destDir)
 		require.NoError(t, err)
 		assert.Len(t, entries, len(expectedFiles))
 

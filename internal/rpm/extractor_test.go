@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -20,9 +21,8 @@ import (
 )
 
 const (
-	packagePath        = "/mft_kernel-4.30.0-11.azl3.src.rpm"
-	txtFilePath        = "/test.txt"
-	testDestinationDir = "test_rpm_extractor_output"
+	packagePath = "/mft_kernel-4.30.0-11.azl3.src.rpm"
+	txtFilePath = "/test.txt"
 )
 
 // Global in-memory filesystem storing the test files pre-cached
@@ -32,8 +32,6 @@ const (
 //nolint:gochecknoglobals
 var cacheFS = afero.NewMemMapFs()
 
-// We set-up the test HTTP server to serve a real RPM file
-// from packages.microsoft.com. This requires network access.
 func TestMain(m *testing.M) {
 	err := setUpTestFiles()
 	if err != nil {
@@ -43,10 +41,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// setUpTestFiles gets a real RPM file for testing.
-// The RPM is retrieved from packages.microsoft.com and
-// stored in an in-memory filesystem to avoid multiple network requests.
-// We also create an in-memory, dummy txt file.
 func setUpTestFiles() error {
 	err := setUpRPMFile()
 	if err != nil {
@@ -62,10 +56,6 @@ func setUpNonRPMFile() error {
 	return fileutils.WriteFile(cacheFS, txtFilePath, data, fileperms.PublicFile)
 }
 
-// setUpRPMFile retrieves a real RPM file from packages.microsoft.com
-// and stores it in the in-memory filesystem.
-//
-// Issue #208: replace with an RPM file generated during the test initialization phase.
 func setUpRPMFile() error {
 	pmcPackageURL := "https://packages.microsoft.com/azurelinux/3.0/prod/base/srpms/Packages/m" + packagePath
 
@@ -98,7 +88,6 @@ func setUpRPMFile() error {
 	return nil
 }
 
-// getFileStream gets a real file stream from the test FS.
 func getFileStream(t *testing.T, filePath string) io.ReadCloser {
 	t.Helper()
 
@@ -109,19 +98,9 @@ func getFileStream(t *testing.T, filePath string) io.ReadCloser {
 }
 
 func TestNewRPMExtractor(t *testing.T) {
-	t.Run("valid filesystem succeeds", func(t *testing.T) {
-		extractor, err := rpm.NewRPMExtractorImpl(afero.NewMemMapFs())
-		require.NoError(t, err)
+	extractor := rpm.NewRPMExtractorImpl()
 
-		assert.NotNil(t, extractor)
-	})
-
-	t.Run("nil filesystem fails", func(t *testing.T) {
-		extractor, err := rpm.NewRPMExtractorImpl(nil)
-		require.Error(t, err)
-
-		assert.Nil(t, extractor)
-	})
+	assert.NotNil(t, extractor)
 }
 
 func TestExtractSucceedsForValidRPM(t *testing.T) {
@@ -130,20 +109,18 @@ func TestExtractSucceedsForValidRPM(t *testing.T) {
 		"mft_kernel.spec",
 	}
 
-	// Using a local FS to avoid interference with other tests.
-	localFS := afero.NewMemMapFs()
-
 	testRPMStream := getFileStream(t, packagePath)
 	defer testRPMStream.Close()
 
-	extractor, err := rpm.NewRPMExtractorImpl(localFS)
-	require.NoError(t, err)
-	require.NotNil(t, extractor)
+	tmpDir := t.TempDir()
+	destDir := filepath.Join(tmpDir, "output")
 
-	err = extractor.Extract(testRPMStream, testDestinationDir)
+	extractor := rpm.NewRPMExtractorImpl()
+
+	err := extractor.Extract(testRPMStream, destDir)
 	require.NoError(t, err)
 
-	entries, err := afero.ReadDir(localFS, testDestinationDir)
+	entries, err := os.ReadDir(destDir)
 	require.NoError(t, err)
 	assert.Len(t, entries, len(expectedFiles))
 
@@ -153,34 +130,29 @@ func TestExtractSucceedsForValidRPM(t *testing.T) {
 }
 
 func TestExtractFailsForNonRPMFile(t *testing.T) {
-	// Using a local FS to avoid interference with other tests.
-	localFS := afero.NewMemMapFs()
-
 	testTxtStream := getFileStream(t, txtFilePath)
 	defer testTxtStream.Close()
 
-	extractor, err := rpm.NewRPMExtractorImpl(localFS)
-	require.NoError(t, err)
-	require.NotNil(t, extractor)
+	tmpDir := t.TempDir()
+	destDir := filepath.Join(tmpDir, "output")
 
-	err = extractor.Extract(testTxtStream, testDestinationDir)
+	extractor := rpm.NewRPMExtractorImpl()
+
+	err := extractor.Extract(testTxtStream, destDir)
 	require.Error(t, err)
 
-	exists, err := afero.DirExists(localFS, testDestinationDir)
-	require.NoError(t, err)
-	assert.False(t, exists)
+	_, statErr := os.Stat(destDir)
+	assert.True(t, os.IsNotExist(statErr))
 }
 
 func TestExtractFailureSimulation(t *testing.T) {
-	// Using a local FS to avoid interference with other tests.
-	localFS := afero.NewMemMapFs()
+	tmpDir := t.TempDir()
+	destDir := filepath.Join(tmpDir, "output")
 
-	extractor, err := rpm.NewRPMExtractorImpl(localFS)
-	require.NoError(t, err)
-	require.NotNil(t, extractor)
+	extractor := rpm.NewRPMExtractorImpl()
 
 	t.Run("nil stream should fail", func(t *testing.T) {
-		err := extractor.Extract(nil, testDestinationDir)
+		err := extractor.Extract(nil, destDir)
 		assert.Error(t, err)
 	})
 
@@ -194,40 +166,33 @@ func TestExtractFailureSimulation(t *testing.T) {
 }
 
 func TestExtractCorruptedData(t *testing.T) {
+	tmpDir := t.TempDir()
+	destDir := filepath.Join(tmpDir, "output")
+
 	t.Run("truncated header fails gracefully", func(t *testing.T) {
-		localFS := afero.NewMemMapFs()
+		extractor := rpm.NewRPMExtractorImpl()
 
-		extractor, err := rpm.NewRPMExtractorImpl(localFS)
-		require.NoError(t, err)
-
-		// A few bytes that look like an RPM magic number but are truncated.
 		corruptData := strings.NewReader("\xed\xab\xee\xdb\x03\x00")
 
-		err = extractor.Extract(io.NopCloser(corruptData), testDestinationDir)
+		err := extractor.Extract(io.NopCloser(corruptData), destDir)
 		require.Error(t, err)
 	})
 
 	t.Run("random bytes fail gracefully", func(t *testing.T) {
-		localFS := afero.NewMemMapFs()
-
-		extractor, err := rpm.NewRPMExtractorImpl(localFS)
-		require.NoError(t, err)
+		extractor := rpm.NewRPMExtractorImpl()
 
 		randomData := strings.NewReader("this is definitely not an RPM file with random garbage content")
 
-		err = extractor.Extract(io.NopCloser(randomData), testDestinationDir)
+		err := extractor.Extract(io.NopCloser(randomData), destDir)
 		require.Error(t, err)
 	})
 
 	t.Run("empty stream fails gracefully", func(t *testing.T) {
-		localFS := afero.NewMemMapFs()
-
-		extractor, err := rpm.NewRPMExtractorImpl(localFS)
-		require.NoError(t, err)
+		extractor := rpm.NewRPMExtractorImpl()
 
 		emptyData := strings.NewReader("")
 
-		err = extractor.Extract(io.NopCloser(emptyData), testDestinationDir)
+		err := extractor.Extract(io.NopCloser(emptyData), destDir)
 		require.Error(t, err)
 	})
 }
