@@ -45,6 +45,10 @@ The `capabilities` subtable describes what the image supports. Boolean fields us
 | FIPS Enabled | `fips-enabled` | bool | unset | Whether the image is built or configured to run in FIPS mode |
 | CVM | `cvm` | bool | unset | Whether the image supports running as a Confidential VM (CVM) |
 
+JSON output (`azldev image list -O json`, `azldev config dump -f json`) also
+includes `enabledCapabilities`: the TOML names of capabilities set to `true`, in
+declaration order (`[]` when none).
+
 ## Image Properties
 
 The `properties` subtable is an open string-to-string property bag for image metadata

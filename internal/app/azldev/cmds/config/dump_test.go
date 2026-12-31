@@ -145,3 +145,44 @@ func TestDumpConfigIncludesSpecDiscoveredComponents(t *testing.T) {
 	assert.Nil(t, dumpedComponent.Locked)
 	assert.Empty(t, dumpedComponent.RenderedSpecDir)
 }
+
+func TestDumpConfigImageEnabledCapabilities(t *testing.T) {
+	testEnv := testutils.NewTestEnv(t)
+	enabled := true
+	testEnv.Config.Images = map[string]projectconfig.ImageConfig{
+		"vm": {
+			Capabilities: projectconfig.ImageCapabilities{
+				MachineBootable: &enabled,
+				CVM:             &enabled,
+			},
+		},
+		"minimal": {},
+	}
+
+	configText, err := config.DumpConfig(testEnv.Env, config.ConfigDumpFormatJSON)
+	require.NoError(t, err)
+
+	var dumped struct {
+		Images map[string]map[string]json.RawMessage `json:"images"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(configText), &dumped))
+
+	vmCapabilitiesJSON, found := dumped.Images["vm"]["enabledCapabilities"]
+	require.True(t, found)
+
+	var vmCapabilities []string
+	require.NoError(t, json.Unmarshal(vmCapabilitiesJSON, &vmCapabilities))
+	assert.Equal(t, []string{"machine-bootable", "cvm"}, vmCapabilities)
+
+	minimalCapabilitiesJSON, found := dumped.Images["minimal"]["enabledCapabilities"]
+	require.True(t, found)
+
+	var minimalCapabilities []string
+	require.NoError(t, json.Unmarshal(minimalCapabilitiesJSON, &minimalCapabilities))
+	assert.Equal(t, []string{}, minimalCapabilities)
+
+	tomlText, err := config.DumpConfig(testEnv.Env, config.ConfigDumpFormatTOML)
+	require.NoError(t, err)
+	assert.NotContains(t, tomlText, "enabledCapabilities")
+	assert.NotContains(t, tomlText, "enabled-capabilities")
+}
