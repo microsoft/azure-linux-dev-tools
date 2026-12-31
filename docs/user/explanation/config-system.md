@@ -160,11 +160,6 @@ JSON output also includes resolved lock data (`locked`) when available and the d
 azldev config dump -q -f json | jq 'del(.components[] | .locked, .renderedSpecDir)'
 ```
 
-Each image in JSON output also includes `enabledCapabilities`, a derived array of
-the TOML capability names explicitly set to `true`. The array follows capability
-declaration order and is empty when none are enabled. `enabledCapabilities` is
-not accepted as configuration input.
-
 ## Related Resources
 
 - [Config File Reference](../reference/config/config-file.md) — root config file structure and field reference

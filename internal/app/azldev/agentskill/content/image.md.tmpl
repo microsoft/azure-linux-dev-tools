@@ -63,10 +63,7 @@ architectures = ["x86_64", "aarch64"]
   `profile` selects a kiwi profile (optional).
 - Boolean `capabilities` are tri-state flags describing the image — `machine-bootable`,
   `container`, `systemd`, `runtime-package-management`, `wsl`, `installer-media`,
-  `fips-enabled`, and `cvm`. Set only the ones that apply. JSON output from
-  `azldev image list` and `azldev config dump -f json` includes the stable,
-  declaration-ordered TOML names of enabled flags in `enabledCapabilities`; it is
-  an empty array when none are enabled and is not a TOML input field.
+  `fips-enabled`, and `cvm`. Set only the ones that apply.
 - `properties` is an extensible string-to-string metadata bag. For example,
   `openssl-fips-provider = "upstream"` records the image's provider policy without
   requiring azldev to define that property in its schema.
