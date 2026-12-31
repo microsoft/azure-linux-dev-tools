@@ -4,6 +4,7 @@
 package image_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/microsoft/azure-linux-dev-tools/internal/app/azldev/cmds/image"
@@ -153,6 +154,7 @@ func TestListImages_WithCapabilitiesAndTests(t *testing.T) {
 	assert.Equal(t, "container-base", results[0].Name)
 	assert.Equal(t, lo.ToPtr(true), results[0].Capabilities.Container)
 	assert.Nil(t, results[0].Capabilities.MachineBootable)
+	assert.Equal(t, []string{"container"}, results[0].EnabledCapabilities)
 	assert.Equal(t, "container", results[0].CapabilitiesSummary)
 	assert.Empty(t, results[0].Properties)
 	assert.Equal(t, "{}", results[0].PropertiesSummary)
@@ -169,6 +171,7 @@ func TestListImages_WithCapabilitiesAndTests(t *testing.T) {
 	assert.Equal(t, "minimal", results[1].Name)
 	assert.Nil(t, results[1].Capabilities.MachineBootable)
 	assert.Nil(t, results[1].Capabilities.Container)
+	assert.Equal(t, []string{}, results[1].EnabledCapabilities)
 	assert.Empty(t, results[1].CapabilitiesSummary)
 	assert.Empty(t, results[1].Properties)
 	assert.Equal(t, "{}", results[1].PropertiesSummary)
@@ -181,6 +184,7 @@ func TestListImages_WithCapabilitiesAndTests(t *testing.T) {
 	assert.Equal(t, lo.ToPtr(true), results[2].Capabilities.MachineBootable)
 	assert.Equal(t, lo.ToPtr(true), results[2].Capabilities.Systemd)
 	assert.Nil(t, results[2].Capabilities.Container)
+	assert.Equal(t, []string{"machine-bootable", "systemd"}, results[2].EnabledCapabilities)
 	assert.Equal(t, "machine-bootable, systemd", results[2].CapabilitiesSummary)
 	assert.Equal(t, map[string]string{"openssl-fips-provider": "upstream"}, results[2].Properties)
 	assert.JSONEq(t, `{"openssl-fips-provider":"upstream"}`, results[2].PropertiesSummary)
@@ -193,6 +197,19 @@ func TestListImages_WithCapabilitiesAndTests(t *testing.T) {
 		Channels: []string{"registry-prod", "registry-staging"},
 	}, results[2].Publish)
 	assert.Equal(t, "registry-prod, registry-staging", results[2].PublishSummary)
+
+	serialized, err := json.Marshal(results[1])
+	require.NoError(t, err)
+
+	var jsonResult map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(serialized, &jsonResult))
+
+	enabledCapabilitiesJSON, found := jsonResult["enabledCapabilities"]
+	require.True(t, found)
+
+	var enabledCapabilities []string
+	require.NoError(t, json.Unmarshal(enabledCapabilitiesJSON, &enabledCapabilities))
+	assert.Equal(t, []string{}, enabledCapabilities)
 }
 
 func TestListImages_ExactMatch(t *testing.T) {

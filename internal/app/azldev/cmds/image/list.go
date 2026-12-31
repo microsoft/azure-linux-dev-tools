@@ -32,6 +32,9 @@ type ImageListResult struct {
 	// Capabilities describes the features supported by this image.
 	Capabilities projectconfig.ImageCapabilities `json:"capabilities" table:"-"`
 
+	// EnabledCapabilities lists the TOML names of enabled capabilities.
+	EnabledCapabilities []string `json:"enabledCapabilities" table:"-"`
+
 	// CapabilitiesSummary is a comma-separated summary of enabled capabilities.
 	CapabilitiesSummary string `json:"-" table:"Capabilities"`
 
@@ -143,6 +146,11 @@ func ListImages(env *azldev.Env, options *ListImageOptions) ([]ImageListResult, 
 
 		imageConfig := cfg.Images[name]
 
+		enabledCapabilities := imageConfig.Capabilities.EnabledNames()
+		if enabledCapabilities == nil {
+			enabledCapabilities = []string{}
+		}
+
 		propertiesSummary, err := imageConfig.PropertiesJSON()
 		if err != nil {
 			//nolint:wrapcheck // Preserve the existing property-serialization error unchanged.
@@ -153,7 +161,8 @@ func ListImages(env *azldev.Env, options *ListImageOptions) ([]ImageListResult, 
 			Name:                name,
 			Description:         imageConfig.Description,
 			Capabilities:        imageConfig.Capabilities,
-			CapabilitiesSummary: strings.Join(imageConfig.Capabilities.EnabledNames(), ", "),
+			EnabledCapabilities: enabledCapabilities,
+			CapabilitiesSummary: strings.Join(enabledCapabilities, ", "),
 			Properties:          imageConfig.Properties,
 			PropertiesSummary:   propertiesSummary,
 			Architectures:       imageConfig.Architectures,

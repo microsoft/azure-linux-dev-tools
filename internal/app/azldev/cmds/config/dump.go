@@ -117,7 +117,7 @@ func DumpConfig(env *azldev.Env, format configDumpFormat) (string, error) {
 
 		return string(tomlBytes), nil
 	case ConfigDumpFormatJSON:
-		jsonBytes, err := json.MarshalIndent(config, "", "  ")
+		jsonBytes, err := json.MarshalIndent(newConfigDumpJSON(config), "", "  ")
 		if err != nil {
 			return "", fmt.Errorf("failed to serialize config to JSON:\n%w", err)
 		}
@@ -125,6 +125,38 @@ func DumpConfig(env *azldev.Env, format configDumpFormat) (string, error) {
 		return string(jsonBytes), nil
 	default:
 		return "", fmt.Errorf("unsupported format: %#q", format)
+	}
+}
+
+type configDumpJSONConfig projectconfig.ProjectConfig
+
+type configDumpImageJSON struct {
+	projectconfig.ImageConfig
+	EnabledCapabilities []string `json:"enabledCapabilities"`
+}
+
+type configDumpJSON struct {
+	configDumpJSONConfig
+	Images map[string]configDumpImageJSON `json:"images,omitempty"`
+}
+
+func newConfigDumpJSON(config *projectconfig.ProjectConfig) configDumpJSON {
+	images := make(map[string]configDumpImageJSON, len(config.Images))
+	for name, imageConfig := range config.Images {
+		enabledCapabilities := imageConfig.Capabilities.EnabledNames()
+		if enabledCapabilities == nil {
+			enabledCapabilities = []string{}
+		}
+
+		images[name] = configDumpImageJSON{
+			ImageConfig:         imageConfig,
+			EnabledCapabilities: enabledCapabilities,
+		}
+	}
+
+	return configDumpJSON{
+		configDumpJSONConfig: configDumpJSONConfig(*config),
+		Images:               images,
 	}
 }
 
